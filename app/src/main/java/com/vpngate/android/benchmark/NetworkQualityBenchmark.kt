@@ -192,15 +192,21 @@ class NetworkQualityBenchmark {
     }
 
     private fun selectProbeEndpoint(server: VpnServer): Pair<String, Int> {
-        val host = server.ovpnConfig.remoteHost.ifBlank { server.ip }
-        return when (server.ovpnConfig.protocol) {
-            VpnProtocol.TCP -> host to server.ovpnConfig.remotePort
+        val ep = server.endpointFor(server.selectedProtocol)
+        val host = server.ip.ifBlank { ep.hostname.ifBlank { server.hostName } }
+        return when (server.selectedProtocol) {
+            VpnProtocol.TCP -> host to ep.port
+            VpnProtocol.MS_SSTP, VpnProtocol.SSL_VPN -> (ep.hostname.ifBlank { host }) to ep.port
+            VpnProtocol.L2TP_IPSEC, VpnProtocol.IKEV2_IPSEC -> {
+                val tcpPort = server.sslVpnPort ?: server.sstpPort ?: 443
+                host to tcpPort
+            }
             VpnProtocol.UDP, VpnProtocol.UNKNOWN -> {
                 // UDP OpenVPN servers run on SoftEther which exposes TCP 443/992/5555 for RTT probing
-                val port = if (server.ovpnConfig.remotePort in listOf(443, 992, 5555)) {
-                    server.ovpnConfig.remotePort
+                val port = if (ep.port in listOf(443, 992, 5555)) {
+                    ep.port
                 } else {
-                    443
+                    server.sslVpnPort ?: 443
                 }
                 host to port
             }

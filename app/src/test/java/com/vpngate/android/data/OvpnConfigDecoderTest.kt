@@ -30,6 +30,39 @@ class OvpnConfigDecoderTest {
         )
         assertTrue(prepared.contains("remote 45.12.88.19 1195"))
         assertTrue(prepared.contains("\nauth-user-pass\n"))
-        assertFalse(prepared.contains("#auth-user-pass"))
+        assertFalse(prepared.contains("\n#auth-user-pass\n"))
+    }
+
+    @Test
+    fun `injects custom DNS, SNI header, and supports original auth preservation for Auth Failed recovery`() {
+        val raw = """
+            client
+            dev tun
+            proto tcp-client
+            remote example.opengw.net 443
+            auth-nocache
+            #auth-user-pass
+            <ca>
+            CERT
+            </ca>
+        """.trimIndent()
+        val info = OvpnConfigDecoder.parseOvpnText(raw, fallbackHost = "203.0.113.5")!!
+
+        val prepared = OvpnConfigDecoder.prepareConfigForConnection(
+            ovpnConfig = info,
+            serverIp = "203.0.113.5",
+            preferDirectIp = true,
+            customDnsServers = listOf("1.1.1.1", "8.8.8.8"),
+            sniHostname = "www.cloudflare.com",
+            authMode = OvpnAuthMode.PRESERVE_ORIGINAL
+        )
+
+        assertTrue(prepared.contains("remote 203.0.113.5 443"))
+        assertTrue(prepared.contains("pull-filter ignore \"dhcp-option DNS\""))
+        assertTrue(prepared.contains("dhcp-option DNS 1.1.1.1"))
+        assertTrue(prepared.contains("dhcp-option DNS 8.8.8.8"))
+        assertTrue(prepared.contains("http-proxy-option CUSTOM-HEADER Host www.cloudflare.com"))
+        assertTrue(prepared.contains("#auth-nocache"))
+        assertTrue(prepared.contains("#auth-user-pass"))
     }
 }

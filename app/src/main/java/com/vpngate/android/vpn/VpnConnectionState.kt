@@ -1,11 +1,13 @@
 package com.vpngate.android.vpn
 
+import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.model.VpnServer
 
 enum class VpnStatus {
     DISCONNECTED,
     CONNECTING,
     CONNECTED,
+    RECONNECTING,
     DISCONNECTING,
     ERROR
 }
@@ -20,7 +22,10 @@ data class VpnTrafficStats(
 data class VpnConnectionSnapshot(
     val status: VpnStatus = VpnStatus.DISCONNECTED,
     val activeServer: VpnServer? = null,
-    val statusDetail: String = "Not connected",
+    val activeProtocol: VpnProtocol? = null,
+    val statusDetail: String = "Disconnected",
     val errorMessage: String? = null,
+    val reconnectAttempt: Int = 0,
+    val autoReconnectArmed: Boolean = false,
     val traffic: VpnTrafficStats = VpnTrafficStats()
 )

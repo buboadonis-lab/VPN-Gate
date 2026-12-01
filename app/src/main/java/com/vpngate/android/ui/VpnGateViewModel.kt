@@ -5,11 +5,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vpngate.android.benchmark.NetworkQualityBenchmark
 import com.vpngate.android.benchmark.ServerSorter
-import com.vpngate.android.data.ServerCache
+import com.vpngate.android.data.AppStateStore
+import com.vpngate.android.data.PublicIpLookupClient
 import com.vpngate.android.data.VpnGateApiClient
 import com.vpngate.android.model.BaselineConnectionMetrics
+import com.vpngate.android.model.BenchmarkStatus
 import com.vpngate.android.model.BenchmarkedVpnServer
+import com.vpngate.android.model.ConnectionHistoryEntry
 import com.vpngate.android.model.CredentialSource
+import com.vpngate.android.model.NetworkSettings
+import com.vpngate.android.model.PublicIpInfo
 import com.vpngate.android.model.ServerBenchmarkResult
 import com.vpngate.android.model.SortOption
 import com.vpngate.android.model.TunnelBenchmarkComparison
@@ -17,6 +22,7 @@ import com.vpngate.android.model.VpnCredentials
 import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.model.VpnServer
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,14 +41,20 @@ enum class PipelineStage {
 
 enum class ProtocolFilter(val label: String) {
     ALL("All"),
-    TCP("TCP"),
-    UDP("UDP")
+    OPENVPN_TCP("OpenVPN TCP"),
+    OPENVPN_UDP("OpenVPN UDP"),
+    MS_SSTP("MS-SSTP"),
+    SSL_VPN("SSL-VPN"),
+    L2TP_IPSEC("L2TP/IPsec"),
+    IKEV2_IPSEC("IKEv2"),
+    MANUAL("Manual")
 }
 
 data class VpnGateUiState(
     val stage: PipelineStage = PipelineStage.IDLE,
-    val stageMessage: String = "Initializing VPN Gate...",
+    val stageMessage: String = "Manual mode: tap Fetch to retrieve VPN Gate configurations.",
     val sourceUrl: String? = null,
+    val lastFetchedAtMs: Long = 0L,
     val totalServersRetrieved: Int = 0,
     val benchmarkCompletedCount: Int = 0,
     val benchmarkTargetCount: Int = 0,
@@ -52,19 +64,30 @@ data class VpnGateUiState(
     val tunnelComparison: TunnelBenchmarkComparison? = null,
     val isTestingTunnel: Boolean = false,
     val credentials: VpnCredentials = VpnCredentials.siteDefault(),
+    val networkSettings: NetworkSettings = NetworkSettings(),
+    val recentHistory: List<ConnectionHistoryEntry> = emptyList(),
+    val lastConnectedServerId: String? = null,
+    val lastConnectedProtocol: VpnProtocol? = null,
+    val publicIpInfo: PublicIpInfo? = null,
     val sortOption: SortOption = SortOption.SESSIONS_AND_QUALITY,
     val userSelectedSort: Boolean = false,
     val protocolFilter: ProtocolFilter = ProtocolFilter.ALL,
     val reachableOnly: Boolean = false,
     val selectedCountry: String? = null,
     val searchQuery: String = "",
-    val preferDirectIp: Boolean = true,
     val errorBanner: String? = null,
     val selectedServerForDetails: BenchmarkedVpnServer? = null,
-    val showCredentialsDialog: Boolean = false
+    val showCredentialsDialog: Boolean = false,
+    val showNetworkSettingsDialog: Boolean = false,
+    val editorTargetServer: VpnServer? = null,
+    val showEditorDialog: Boolean = false
 ) {
     val availableCountries: List<String>
         get() = allServers.map { it.countryLong }.distinct().sorted()
+
+    val lastConnectedServer: VpnServer?
+        get() = allServers.firstOrNull { it.id == lastConnectedServerId }
+            ?: recentHistory.firstOrNull()?.server
 
     val displayedServers: List<BenchmarkedVpnServer>
         get() {
@@ -76,10 +99,16 @@ data class VpnGateUiState(
             }
 
             val filtered = paired.filter { item ->
+                val protocols = item.server.effectiveProtocols.map { it.protocol }
                 val matchesProtocol = when (protocolFilter) {
                     ProtocolFilter.ALL -> true
-                    ProtocolFilter.TCP -> item.server.ovpnConfig.protocol == VpnProtocol.TCP
-                    ProtocolFilter.UDP -> item.server.ovpnConfig.protocol == VpnProtocol.UDP
+                    ProtocolFilter.OPENVPN_TCP -> VpnProtocol.TCP in protocols || item.server.selectedProtocol == VpnProtocol.TCP
+                    ProtocolFilter.OPENVPN_UDP -> VpnProtocol.UDP in protocols || item.server.selectedProtocol == VpnProtocol.UDP
+                    ProtocolFilter.MS_SSTP -> VpnProtocol.MS_SSTP in protocols || item.server.selectedProtocol == VpnProtocol.MS_SSTP
+                    ProtocolFilter.SSL_VPN -> VpnProtocol.SSL_VPN in protocols || item.server.selectedProtocol == VpnProtocol.SSL_VPN
+                    ProtocolFilter.L2TP_IPSEC -> VpnProtocol.L2TP_IPSEC in protocols || item.server.l2tpSupported || item.server.selectedProtocol == VpnProtocol.L2TP_IPSEC
+                    ProtocolFilter.IKEV2_IPSEC -> VpnProtocol.IKEV2_IPSEC in protocols || item.server.selectedProtocol == VpnProtocol.IKEV2_IPSEC
+                    ProtocolFilter.MANUAL -> item.server.isManual || item.server.isEdited
                 }
                 val matchesReachable = !reachableOnly || item.benchmark.reachable
                 val matchesCountry = selectedCountry == null ||
@@ -99,8 +128,7 @@ data class VpnGateUiState(
 
     val benchmarkedCount: Int
         get() = benchmarkResults.values.count {
-            it.status != com.vpngate.android.model.BenchmarkStatus.UNTESTED &&
-                it.status != com.vpngate.android.model.BenchmarkStatus.TESTING
+            it.status != BenchmarkStatus.UNTESTED && it.status != BenchmarkStatus.TESTING
         }
 
     val reachableCount: Int
@@ -109,43 +137,61 @@ data class VpnGateUiState(
 
 class VpnGateViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val apiClient = VpnGateApiClient()
+    val apiClient = VpnGateApiClient()
     private val benchmarkEngine = NetworkQualityBenchmark()
-    private val cache = ServerCache(application.applicationContext)
+    private val stateStore = AppStateStore(application.applicationContext)
 
-    private val _uiState = MutableStateFlow(
-        VpnGateUiState(credentials = cache.loadCredentials())
-    )
+    private val _uiState = MutableStateFlow(VpnGateUiState())
     val uiState: StateFlow<VpnGateUiState> = _uiState.asStateFlow()
 
     private var pipelineJob: Job? = null
+    private var ipLookupJob: Job? = null
 
     init {
-        loadCachedThenRefresh()
+        restoreSavedState()
     }
 
-    private fun loadCachedThenRefresh() {
-        val cached = cache.loadCachedFeed()
-        if (cached != null) {
-            val initialSorted = ServerSorter.sortInitialBySessionsAndQuality(cached.servers)
-            _uiState.update {
-                it.copy(
-                    allServers = initialSorted,
-                    totalServersRetrieved = initialSorted.size,
-                    sourceUrl = "${cached.sourceUrl} (cached)"
-                )
-            }
+    private fun restoreSavedState() {
+        val saved = stateStore.loadState()
+        val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(saved.servers)
+        val stageMsg = if (sortedServers.isEmpty()) {
+            "No saved configurations yet. Tap \"Fetch VPN Gate\" to retrieve servers manually."
+        } else {
+            "Restored ${sortedServers.size} saved configurations (manual fetch mode)."
         }
-        refreshAndBenchmark()
+
+        _uiState.update {
+            it.copy(
+                stage = if (sortedServers.isEmpty()) PipelineStage.IDLE else PipelineStage.READY,
+                stageMessage = stageMsg,
+                sourceUrl = saved.sourceUrl.ifBlank { null },
+                lastFetchedAtMs = saved.fetchedAtEpochMs,
+                totalServersRetrieved = sortedServers.size,
+                allServers = sortedServers,
+                benchmarkResults = saved.benchmarks,
+                baselineMetrics = saved.baselineMetrics,
+                credentials = saved.credentials,
+                networkSettings = saved.networkSettings,
+                recentHistory = saved.recentHistory,
+                lastConnectedServerId = saved.lastConnectedServerId,
+                lastConnectedProtocol = saved.lastConnectedProtocol,
+                publicIpInfo = saved.publicIpInfo,
+                sortOption = saved.sortOption
+            )
+        }
     }
 
-    fun refreshAndBenchmark(benchmarkTopN: Int = 30) {
+    /**
+     * Manual retrieval of server info & multi-protocol configurations from VPN Gate.
+     * Never called automatically on launch.
+     */
+    fun fetchFromVpnGateManually(runBenchmarkAfter: Boolean = false, benchmarkTopN: Int = 30) {
         pipelineJob?.cancel()
         pipelineJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     stage = PipelineStage.FETCHING_SERVERS,
-                    stageMessage = "Retrieving configurations from VPN Gate website...",
+                    stageMessage = "Crawling VPN Gate servers & multi-protocol endpoints...",
                     errorBanner = null,
                     tunnelComparison = null
                 )
@@ -153,45 +199,42 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
 
             val fetchResult = apiClient.fetchServersAndDefaults()
             val response = fetchResult.getOrElse { err ->
-                val existing = _uiState.value.allServers
-                if (existing.isNotEmpty()) {
-                    _uiState.update {
-                        it.copy(
-                            stage = PipelineStage.SORTED_INITIAL,
-                            stageMessage = "Using cached servers (refresh failed: ${err.message})",
-                            errorBanner = "Live fetch failed (${err.message}). Using cached list."
-                        )
-                    }
-                    runBenchmarkPipeline(existing, benchmarkTopN)
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            stage = PipelineStage.ERROR,
-                            stageMessage = "Failed to retrieve VPN Gate servers",
-                            errorBanner = err.message ?: "Network error while fetching VPN Gate feed"
-                        )
-                    }
+                _uiState.update { state ->
+                    state.copy(
+                        stage = if (state.allServers.isNotEmpty()) PipelineStage.READY else PipelineStage.ERROR,
+                        stageMessage = if (state.allServers.isNotEmpty()) {
+                            "Kept ${state.allServers.size} saved configs (fetch failed: ${err.message})"
+                        } else {
+                            "Failed to retrieve VPN Gate servers"
+                        },
+                        errorBanner = err.message ?: "Network error while fetching VPN Gate feed"
+                    )
                 }
                 return@launch
             }
 
-            cache.saveFeed(response.rawCsv, response.sourceUrl)
+            // Preserve user's manual & edited configurations when refreshing crawled servers
+            val preservedCustom = _uiState.value.allServers.filter { it.isManual || it.isEdited }
+            val preservedIds = preservedCustom.map { it.id }.toSet()
+            val combinedServers = preservedCustom + response.servers.filter { it.id !in preservedIds }
+            val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(combinedServers)
 
-            // Apply site default credentials unless user explicitly customized them
             val currentCreds = _uiState.value.credentials
             val updatedCreds = if (currentCreds.source == CredentialSource.USER_CUSTOM) {
                 currentCreds
             } else {
-                response.credentials.also { cache.saveCredentials(it) }
+                response.credentials.also { stateStore.saveCredentials(it) }
             }
 
-            // Step 2: Initial sort by number of active VPN sessions and line quality
-            val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(response.servers)
+            val fetchedAt = System.currentTimeMillis()
+            stateStore.saveServers(sortedServers, fetchedAt, response.sourceUrl)
+
             _uiState.update { state ->
                 state.copy(
-                    stage = PipelineStage.SORTED_INITIAL,
-                    stageMessage = "Retrieved ${sortedServers.size} servers, sorted by active sessions & line quality.",
+                    stage = if (runBenchmarkAfter) PipelineStage.SORTED_INITIAL else PipelineStage.READY,
+                    stageMessage = "Retrieved ${sortedServers.size} configurations (${response.htmlEnhancedCount} multi-protocol nodes) sorted by sessions & quality.",
                     sourceUrl = response.sourceUrl,
+                    lastFetchedAtMs = fetchedAt,
                     totalServersRetrieved = sortedServers.size,
                     allServers = sortedServers,
                     benchmarkResults = emptyMap(),
@@ -200,14 +243,18 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
 
-            runBenchmarkPipeline(sortedServers, benchmarkTopN)
+            if (runBenchmarkAfter) {
+                runBenchmarkPipeline(sortedServers, benchmarkTopN)
+            }
         }
     }
 
-    fun rerunBenchmarkOnly(benchmarkTopN: Int = 30) {
+    fun runManualBenchmark(benchmarkTopN: Int = 30) {
         val servers = _uiState.value.allServers
         if (servers.isEmpty()) {
-            refreshAndBenchmark(benchmarkTopN)
+            _uiState.update {
+                it.copy(errorBanner = "Fetch configurations or add a manual configuration first.")
+            }
             return
         }
         pipelineJob?.cancel()
@@ -239,6 +286,7 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
             val result = benchmarkEngine.benchmarkServer(server, baseline)
             _uiState.update { state ->
                 val updatedMap = state.benchmarkResults + (server.id to result)
+                stateStore.saveBenchmarks(state.baselineMetrics, updatedMap)
                 val updatedDetail = state.selectedServerForDetails?.let { detail ->
                     if (detail.server.id == server.id) detail.copy(benchmark = result) else detail
                 }
@@ -266,6 +314,138 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun onVpnConnected(server: VpnServer, protocol: VpnProtocol) {
+        stateStore.saveActiveConnectionMarker(server.id, protocol, isActive = true)
+        val entry = ConnectionHistoryEntry(
+            server = server.copy(selectedProtocol = protocol),
+            connectedProtocol = protocol,
+            connectedAtEpochMs = System.currentTimeMillis()
+        )
+        val updatedHistory = (listOf(entry) + _uiState.value.recentHistory.filterNot {
+            it.server.id == server.id && it.connectedProtocol == protocol
+        }).take(ConnectionHistoryEntry.MAX_HISTORY_ITEMS)
+
+        stateStore.saveRecentHistory(updatedHistory)
+        _uiState.update {
+            it.copy(
+                lastConnectedServerId = server.id,
+                lastConnectedProtocol = protocol,
+                recentHistory = updatedHistory
+            )
+        }
+
+        // Automatically query public IP and geographic location API after successful connection
+        lookupPublicIpAndGeo(delayBeforeLookupMs = 800L)
+    }
+
+    fun onVpnDisconnectedByUser() {
+        stateStore.saveActiveConnectionMarker(
+            _uiState.value.lastConnectedServerId,
+            _uiState.value.lastConnectedProtocol,
+            isActive = false
+        )
+    }
+
+    fun lookupPublicIpAndGeo(delayBeforeLookupMs: Long = 0L) {
+        ipLookupJob?.cancel()
+        ipLookupJob = viewModelScope.launch {
+            if (delayBeforeLookupMs > 0L) delay(delayBeforeLookupMs)
+            _uiState.update { state ->
+                val current = state.publicIpInfo ?: PublicIpInfo()
+                state.copy(publicIpInfo = current.copy(isLoading = true, errorMessage = null))
+            }
+            val result = PublicIpLookupClient.fetchPublicIpAndGeo()
+            result.onSuccess { info ->
+                stateStore.savePublicIpInfo(info)
+                _uiState.update { state ->
+                    val updatedHistory = state.recentHistory.mapIndexed { idx, entry ->
+                        if (idx == 0) {
+                            entry.copy(
+                                publicIpAtConnect = info.ipAddress,
+                                geoSummary = info.locationSummary.ifBlank { info.country }
+                            )
+                        } else {
+                            entry
+                        }
+                    }
+                    stateStore.saveRecentHistory(updatedHistory)
+                    state.copy(
+                        publicIpInfo = info,
+                        recentHistory = updatedHistory
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    val current = state.publicIpInfo ?: PublicIpInfo()
+                    state.copy(
+                        publicIpInfo = current.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Unable to fetch public IP"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateServerProtocol(serverId: String, protocol: VpnProtocol) {
+        val updatedList = _uiState.value.allServers.map { server ->
+            if (server.id == serverId) server.copy(selectedProtocol = protocol) else server
+        }
+        stateStore.saveServers(updatedList, _uiState.value.lastFetchedAtMs, _uiState.value.sourceUrl.orEmpty())
+        _uiState.update { state ->
+            val updatedDetail = state.selectedServerForDetails?.let { detail ->
+                if (detail.server.id == serverId) {
+                    detail.copy(server = detail.server.copy(selectedProtocol = protocol))
+                } else detail
+            }
+            state.copy(allServers = updatedList, selectedServerForDetails = updatedDetail)
+        }
+    }
+
+    fun saveManualOrEditedServer(server: VpnServer, isNew: Boolean) {
+        val currentList = _uiState.value.allServers
+        val updatedList = if (isNew) {
+            listOf(server) + currentList.filterNot { it.id == server.id }
+        } else {
+            currentList.map { if (it.id == server.id) server else it }
+        }
+        val sorted = ServerSorter.sortInitialBySessionsAndQuality(updatedList)
+        stateStore.saveServers(sorted, _uiState.value.lastFetchedAtMs, _uiState.value.sourceUrl.orEmpty())
+
+        // Also update history entry if it matches this server
+        val updatedHistory = _uiState.value.recentHistory.map { entry ->
+            if (entry.server.id == server.id) entry.copy(server = server) else entry
+        }
+        stateStore.saveRecentHistory(updatedHistory)
+
+        _uiState.update { state ->
+            val updatedDetail = state.selectedServerForDetails?.let { detail ->
+                if (detail.server.id == server.id) detail.copy(server = server) else detail
+            }
+            state.copy(
+                allServers = sorted,
+                totalServersRetrieved = sorted.size,
+                recentHistory = updatedHistory,
+                selectedServerForDetails = updatedDetail,
+                showEditorDialog = false,
+                editorTargetServer = null
+            )
+        }
+    }
+
+    fun deleteServer(serverId: String) {
+        val updatedList = _uiState.value.allServers.filterNot { it.id == serverId }
+        stateStore.saveServers(updatedList, _uiState.value.lastFetchedAtMs, _uiState.value.sourceUrl.orEmpty())
+        _uiState.update {
+            it.copy(
+                allServers = updatedList,
+                totalServersRetrieved = updatedList.size,
+                selectedServerForDetails = null
+            )
+        }
+    }
+
     private suspend fun runBenchmarkPipeline(servers: List<VpnServer>, topN: Int) {
         _uiState.update {
             it.copy(
@@ -277,13 +457,10 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         val networkType = benchmarkEngine.detectNetworkType(getApplication())
         val baseline = benchmarkEngine.measureBaselineQuality(networkType)
 
-        _uiState.update {
-            it.copy(
-                baselineMetrics = baseline
-            )
-        }
+        _uiState.update { it.copy(baselineMetrics = baseline) }
 
         if (!baseline.isUsable) {
+            stateStore.saveBenchmarks(baseline, _uiState.value.benchmarkResults)
             _uiState.update {
                 it.copy(
                     stage = PipelineStage.READY,
@@ -328,7 +505,9 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         }
 
         _uiState.update { state ->
+            stateStore.saveBenchmarks(state.baselineMetrics, state.benchmarkResults)
             val nextSort = if (state.userSelectedSort) state.sortOption else SortOption.BENCHMARK_SCORE
+            stateStore.saveSortOption(nextSort)
             state.copy(
                 stage = PipelineStage.READY,
                 sortOption = nextSort,
@@ -338,6 +517,7 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSortOption(option: SortOption) {
+        stateStore.saveSortOption(option)
         _uiState.update { it.copy(sortOption = option, userSelectedSort = true) }
     }
 
@@ -357,8 +537,8 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(searchQuery = query) }
     }
 
-    fun setPreferDirectIp(prefer: Boolean) {
-        _uiState.update { it.copy(preferDirectIp = prefer) }
+    fun dismissErrorBanner() {
+        _uiState.update { it.copy(errorBanner = null) }
     }
 
     fun openServerDetails(item: BenchmarkedVpnServer) {
@@ -377,6 +557,31 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(showCredentialsDialog = false) }
     }
 
+    fun openNetworkSettingsDialog() {
+        _uiState.update { it.copy(showNetworkSettingsDialog = true) }
+    }
+
+    fun dismissNetworkSettingsDialog() {
+        _uiState.update { it.copy(showNetworkSettingsDialog = false) }
+    }
+
+    fun updateNetworkSettings(settings: NetworkSettings) {
+        stateStore.saveNetworkSettings(settings)
+        _uiState.update { it.copy(networkSettings = settings, showNetworkSettingsDialog = false) }
+    }
+
+    fun openCreateConfigDialog() {
+        _uiState.update { it.copy(editorTargetServer = null, showEditorDialog = true) }
+    }
+
+    fun openEditConfigDialog(server: VpnServer) {
+        _uiState.update { it.copy(editorTargetServer = server, showEditorDialog = true) }
+    }
+
+    fun dismissEditorDialog() {
+        _uiState.update { it.copy(editorTargetServer = null, showEditorDialog = false) }
+    }
+
     fun updateCredentials(username: String, password: String) {
         val creds = VpnCredentials(
             username = username.trim().ifBlank { VpnCredentials.DEFAULT_USERNAME },
@@ -384,14 +589,14 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
             source = CredentialSource.USER_CUSTOM,
             siteNotice = "Custom credentials saved (VPN Gate default is 'vpn' / 'vpn')."
         )
-        cache.saveCredentials(creds)
+        stateStore.saveCredentials(creds)
         _uiState.update { it.copy(credentials = creds, showCredentialsDialog = false) }
     }
 
     fun resetCredentialsToSiteDefault() {
         viewModelScope.launch {
             val fetched = apiClient.fetchSiteDefaultCredentials()
-            cache.saveCredentials(fetched)
+            stateStore.saveCredentials(fetched)
             _uiState.update { it.copy(credentials = fetched, showCredentialsDialog = false) }
         }
     }

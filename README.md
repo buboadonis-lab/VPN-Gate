@@ -1,27 +1,36 @@
 # VPN Gate Android Client
 
-An Android OpenVPN client built with Jetpack Compose and Material 3 that operates directly from live server data published on the [VPN Gate](https://www.vpngate.net/en/) website.
+A lightweight, high-performance multi-protocol Android VPN client powered by [VPN Gate](https://www.vpngate.net/en/) (`vpngate.net`).
 
 ## Features
 
-1. **Live VPN Gate Configuration Retrieval**
-   - Fetches the live CSV feed (`https://www.vpngate.net/api/iphone/`), with automatic fallback to HTTP and VPN Gate mirror sites parsed from `https://www.vpngate.net/en/sites.aspx`.
-   - Parses all 15 server fields via an RFC-4180 CSV parser and decodes each server's embedded Base64 `.ovpn` profile (`OpenVPN_ConfigData_Base64`).
-2. **Site-Derived Default Credentials**
-   - Automatically retrieves/sets the default VPN Gate username and password (`vpn` / `vpn`) per the instructions on `vpngate.net`, while allowing optional user customization and one-tap reset to site defaults.
-3. **Initial Sorting by Active VPN Sessions & Line Quality**
-   - Immediately ranks retrieved relays by active VPN session count (`NumVpnSessions`) and line quality (`Speed`, `Ping`, and `Score`).
-4. **Baseline & Server Benchmarking Against Your Connection**
-   - Measures the user's current internet connection quality (median latency, jitter, download throughput in Mbps, packet success rate, and network transport type).
-   - Concurrently probes top relay endpoints from the user's device and benchmarks each server against the baseline (latency overhead vs. user baseline, jitter, packet loss, estimated effective throughput, and speed retention %).
-   - Also supports benchmarking an active connected VPN tunnel directly against the pre-VPN baseline.
-5. **Interactive Selection & One-Tap OpenVPN Connection**
-   - Presents the ranked list with search, protocol (`TCP`/`UDP`), country, reachability filters, and multiple sort modes (`Best Benchmark`, `Sessions & Quality`, `Lowest Ping`, `Fastest Speed`, `Most Sessions`).
-   - Connects directly to any selected configuration via Android `VpnService` powered by `ai.bongotech:bongovpn` (built on `ics-openvpn`).
+- **Multi-Protocol Support**:
+  - **OpenVPN (TCP & UDP)** via embedded `ai.bongotech:bongovpn` (`ics-openvpn`) with on-demand `.ovpn` retrieval from `vpngate.net`
+  - **MS-SSTP & SSL-VPN** via integrated pure-Kotlin TLS + PPP + MS-CHAPv2/PAP/CHAP/EAP `VpnService` engine (adapted from MIT-licensed `Open-SSTP-Client`)
+  - **IKEv2/IPsec** (Android 11+ `VpnManager`) & **L2TP/IPsec** configuration + bridging support
+- **Manual Crawling & State Preservation**:
+  - Crawling VPN Gate (`api/iphone/` CSV + `vpngate.net/en/` HTML table + mirror sites) is strictly manual via **Fetch VPN Gate**.
+  - Last crawled & custom/edited configurations, active/last connected server, last 5 successful connection history entries, baseline/benchmark metrics, public IP info, and DNS/SNI settings persist across launches.
+- **Manual Connect / Disconnect & Persistent Notification Controls**:
+  - Connect and disconnect manually from both the app UI and the persistent Android notification actions.
+  - Unexpected/automatic drops trigger automatic reconnection with bounded backoff until you manually tap **Disconnect** / **Stop Reconnect**.
+- **Auth Failed Recovery & Default Credentials**:
+  - Pre-configured with VPN Gate's default `vpn` / `vpn` credentials (editable globally or per configuration).
+  - Automatic multi-stage recovery on `"Auth Failed"` responses (credential trimming, `auth-nocache` neutralization, `auth-user-pass` directive fallback, and MS-SSTP protocol fallback).
+- **Real Public IP & Geographic Location Card**:
+  - Automatically queries IP geolocation APIs after connecting to verify and display the real exit IP, country/city/region, and ISP in a dedicated card.
+- **Last 5 Successful Connections History**:
+  - Always displays the 5 most recently used configurations that connected successfully for one-tap reconnect or editing.
+- **Full Configuration Editor & Manual Multi-Protocol Creation**:
+  - Edit any crawled or custom configuration, or manually create configurations across protocols (including `.ovpn` file import).
+- **Custom DNS & SNI Spoofing**:
+  - Global and per-configuration custom DNS servers (with Cloudflare/Google/Quad9/AdGuard presets) and TLS ClientHello SNI spoofing.
+- **Automated Quality Sorting & Benchmarking**:
+  - Ranks servers by active VPN sessions and line quality, and benchmarks reachability/latency/retention against your current internet baseline.
 
-## Build & GitHub Releases CI/CD
+## Automated CI/CD APK Builds & Releases
 
-The GitHub Actions workflow at `.github/workflows/build-and-release.yml`:
-- Runs unit tests (`gradle testDebugUnitTest`)
-- Builds and signs the release and debug `.apk` files (`gradle assembleRelease assembleDebug`)
-- Uploads APK artifacts and publishes the `.apk` files (with `SHA256SUMS.txt`) to **GitHub Releases** on version tags (`v*`), pushes to `main`, or manual `workflow_dispatch`.
+The GitHub Actions workflow (`.github/workflows/build-and-release.yml`) runs unit tests, builds signed Release & Debug APKs, and publishes them to GitHub Releases:
+- Checks for `ANDROID_KEYSTORE_BASE64` (along with `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in GitHub Actions secrets.
+- When present, decodes the Base64 keystore to sign the release `.apk` and enables R8 minification, obfuscation, and resource shrinking.
+- When absent, generates a CI signing keystore so builds remain installable and verifiable.

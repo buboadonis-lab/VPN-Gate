@@ -4,6 +4,11 @@ import com.vpngate.android.model.OvpnConfigInfo
 import com.vpngate.android.model.VpnProtocol
 import java.io.ByteArrayOutputStream
 
+enum class OvpnAuthMode {
+    FORCE_AUTH_USER_PASS,
+    PRESERVE_ORIGINAL
+}
+
 object OvpnConfigDecoder {
 
     fun decodeBase64(base64Input: String): String {
@@ -80,36 +85,116 @@ object OvpnConfigDecoder {
     fun prepareConfigForConnection(
         ovpnConfig: OvpnConfigInfo,
         serverIp: String,
-        preferDirectIp: Boolean = true
+        preferDirectIp: Boolean = true,
+        customDnsServers: List<String> = emptyList(),
+        sniHostname: String? = null,
+        authMode: OvpnAuthMode = OvpnAuthMode.FORCE_AUTH_USER_PASS,
+        targetProtocol: VpnProtocol? = null,
+        targetPort: Int? = null
     ): String {
-        val lines = ovpnConfig.rawConfig.replace("\r\n", "\n").split("\n").toMutableList()
+        val lines = ovpnConfig.rawConfig.replace("\r\n", "\n").replace("\r", "\n").split("\n").toMutableList()
         var hasUncommentedAuthUserPass = false
+        val validDns = customDnsServers.map { it.trim() }.filter { it.isNotEmpty() }
 
         for (i in lines.indices) {
             val trimmed = lines[i].trim()
-            if (trimmed == "#auth-user-pass") {
+            val lower = trimmed.lowercase()
+            if (trimmed == "#auth-user-pass" && authMode == OvpnAuthMode.FORCE_AUTH_USER_PASS) {
                 lines[i] = "auth-user-pass"
                 hasUncommentedAuthUserPass = true
-            } else if (trimmed.startsWith("auth-user-pass")) {
-                hasUncommentedAuthUserPass = true
-            } else if (preferDirectIp && trimmed.startsWith("remote ") && serverIp.isNotBlank()) {
-                val parts = trimmed.split(Regex("\\s+"))
-                if (parts.size >= 3 && parts[1] != serverIp) {
-                    lines[i] = "remote $serverIp ${parts[2]}"
+            } else if (lower.startsWith("auth-user-pass")) {
+                if (authMode == OvpnAuthMode.PRESERVE_ORIGINAL && !ovpnConfig.hasAuthUserPassDirective) {
+                    lines[i] = "#auth-user-pass"
+                } else {
+                    lines[i] = "auth-user-pass"
+                    hasUncommentedAuthUserPass = true
                 }
+            } else if (lower == "auth-nocache") {
+                // Remove auth-nocache so automatic reconnects don't wipe cached credentials and fail auth
+                lines[i] = "#auth-nocache"
+            } else if (targetProtocol != null && lower.startsWith("proto ")) {
+                lines[i] = when (targetProtocol) {
+                    VpnProtocol.TCP, VpnProtocol.SSL_VPN -> "proto tcp-client"
+                    VpnProtocol.UDP -> "proto udp"
+                    else -> lines[i]
+                }
+            } else if (lower.startsWith("remote ")) {
+                val parts = trimmed.split(Regex("\\s+"))
+                val hostPart = if (preferDirectIp && serverIp.isNotBlank()) serverIp else parts.getOrNull(1) ?: serverIp
+                val portPart = targetPort?.toString() ?: parts.getOrNull(2) ?: ovpnConfig.remotePort.toString()
+                if (hostPart.isNotBlank()) {
+                    lines[i] = "remote $hostPart $portPart"
+                }
+            } else if (validDns.isNotEmpty() && lower.startsWith("dhcp-option dns")) {
+                lines[i] = "# $trimmed"
             }
         }
 
-        if (!hasUncommentedAuthUserPass) {
+        val insertionLines = mutableListOf<String>()
+        if (authMode == OvpnAuthMode.FORCE_AUTH_USER_PASS && !hasUncommentedAuthUserPass) {
+            insertionLines.add("auth-user-pass")
+        }
+        if (validDns.isNotEmpty()) {
+            insertionLines.add("pull-filter ignore \"dhcp-option DNS\"")
+            validDns.forEach { dns ->
+                insertionLines.add("dhcp-option DNS $dns")
+            }
+        }
+        val cleanSni = sniHostname?.trim().orEmpty()
+        if (cleanSni.isNotEmpty()) {
+            insertionLines.add("http-proxy-option CUSTOM-HEADER Host $cleanSni")
+        }
+
+        if (insertionLines.isNotEmpty()) {
             val caIdx = lines.indexOfFirst { it.trim().startsWith("<ca>") }
             if (caIdx >= 0) {
-                lines.add(caIdx, "auth-user-pass")
+                lines.addAll(caIdx, insertionLines)
             } else {
-                lines.add("auth-user-pass")
+                lines.addAll(insertionLines)
             }
         }
 
         return lines.joinToString("\n")
+    }
+
+    fun buildManualOvpnConfig(
+        host: String,
+        port: Int,
+        protocol: VpnProtocol,
+        cipher: String = "AES-128-CBC",
+        auth: String = "SHA1",
+        caCertPem: String = ""
+    ): OvpnConfigInfo {
+        val protoLine = if (protocol == VpnProtocol.UDP) "proto udp" else "proto tcp-client"
+        val sb = StringBuilder()
+        sb.appendLine("client")
+        sb.appendLine("dev tun")
+        sb.appendLine(protoLine)
+        sb.appendLine("remote $host $port")
+        sb.appendLine("resolv-retry infinite")
+        sb.appendLine("nobind")
+        sb.appendLine("persist-key")
+        sb.appendLine("persist-tun")
+        sb.appendLine("cipher $cipher")
+        sb.appendLine("data-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC")
+        sb.appendLine("auth $auth")
+        sb.appendLine("verb 3")
+        sb.appendLine("auth-user-pass")
+        if (caCertPem.isNotBlank()) {
+            sb.appendLine("<ca>")
+            sb.appendLine(caCertPem.trim())
+            sb.appendLine("</ca>")
+        }
+        val raw = sb.toString()
+        return OvpnConfigInfo(
+            rawConfig = raw,
+            protocol = if (protocol == VpnProtocol.UDP) VpnProtocol.UDP else VpnProtocol.TCP,
+            remoteHost = host,
+            remotePort = port,
+            cipher = cipher,
+            authAlgorithm = auth,
+            hasAuthUserPassDirective = true
+        )
     }
 
     internal fun decodeBase64Bytes(input: String): ByteArray {

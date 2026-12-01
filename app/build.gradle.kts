@@ -33,6 +33,10 @@ android {
     val keyPasswordProp = System.getenv("ANDROID_KEY_PASSWORD")
         ?: project.findProperty("ANDROID_KEY_PASSWORD") as String?
 
+    val enableMinify = (System.getenv("ENABLE_MINIFY")
+        ?: project.findProperty("ENABLE_MINIFY") as String?)
+        ?.equals("true", ignoreCase = true) ?: true
+
     signingConfigs {
         if (!keystorePath.isNullOrBlank() &&
             !keystorePassword.isNullOrBlank() &&
@@ -51,8 +55,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = enableMinify
+            isShrinkResources = enableMinify
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

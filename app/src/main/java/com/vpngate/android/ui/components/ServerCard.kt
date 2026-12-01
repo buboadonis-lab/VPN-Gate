@@ -3,17 +3,24 @@ package com.vpngate.android.ui.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,10 +33,12 @@ import androidx.compose.ui.unit.dp
 import com.vpngate.android.model.BaselineConnectionMetrics
 import com.vpngate.android.model.BenchmarkStatus
 import com.vpngate.android.model.BenchmarkedVpnServer
+import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.ui.theme.Amber400
 import com.vpngate.android.ui.theme.Emerald400
 import com.vpngate.android.ui.theme.Rose400
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ServerCard(
     rank: Int,
@@ -37,6 +46,8 @@ fun ServerCard(
     baseline: BaselineConnectionMetrics?,
     isActiveServer: Boolean,
     isConnected: Boolean,
+    onProtocolSelect: (VpnProtocol) -> Unit,
+    onEditClick: () -> Unit,
     onConnectClick: () -> Unit,
     onDetailsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -99,7 +110,7 @@ fun ServerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${server.hostName} · ${server.ip}:${server.ovpnConfig.remotePort}",
+                            text = "${server.hostName} · ${server.ip}:${server.primaryPort}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -108,20 +119,23 @@ fun ServerCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = server.ovpnConfig.protocol.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (server.isManual || server.isEdited) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Amber400.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (server.isManual) "Manual" else "Edited",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Amber400,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
 
                     if (bench.status != BenchmarkStatus.UNTESTED) {
@@ -142,35 +156,65 @@ fun ServerCard(
                             )
                         }
                     }
+
+                    IconButton(
+                        onClick = onEditClick,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit configuration",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Multi-protocol endpoints supported by this server (tappable to select active protocol)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                server.effectiveProtocols.forEach { ep ->
+                    val selected = ep.protocol == server.selectedProtocol
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.clickable { onProtocolSelect(ep.protocol) }
+                    ) {
+                        Text(
+                            text = "${ep.protocol.shortLabel} :${ep.port}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Row 1: Sessions & Line Quality from VPN Gate
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricCell(
-                    label = "Active Sessions",
-                    value = "${server.numVpnSessions} sessions"
-                )
-                MetricCell(
-                    label = "Line Speed",
-                    value = FormatUtils.formatMbps(server.speedMbps)
-                )
-                MetricCell(
-                    label = "Gate Ping",
-                    value = server.pingMs?.let { "$it ms" } ?: "--"
-                )
-                MetricCell(
-                    label = "Quality",
-                    value = "${server.sessionsAndQualityScore.toInt()}/100"
-                )
+                MetricCell("Active Sessions", "${server.numVpnSessions} sessions")
+                MetricCell("Line Speed", FormatUtils.formatMbps(server.speedMbps))
+                MetricCell("Gate Ping", server.pingMs?.let { "$it ms" } ?: "--")
+                MetricCell("Quality", "${server.sessionsAndQualityScore.toInt()}/100")
             }
 
-            // Row 2: Live Benchmark Comparison against User's Internet Baseline
             if (bench.status != BenchmarkStatus.UNTESTED) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
@@ -235,8 +279,8 @@ fun ServerCard(
                     Text(
                         when {
                             isActiveServer && isConnected -> "Connected"
-                            isActiveServer -> "Reconnect"
-                            else -> "Connect"
+                            isActiveServer -> "Reconnect (${server.selectedProtocol.shortLabel})"
+                            else -> "Connect ${server.selectedProtocol.shortLabel}"
                         }
                     )
                 }

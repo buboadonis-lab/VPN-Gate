@@ -30,6 +30,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Pure-Kotlin MS-SSTP / SSL-VPN Tunnel Service -->
+        <service
+            android:name=".sstp.service.SstpVpnService"
+            android:exported="true"
+            android:foregroundServiceType="systemExempted"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <!-- Notification Connect / Disconnect Action Receiver -->
+        <receiver
+            android:name=".vpn.VpnControlReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.vpngate.android.action.NOTIFICATION_CONNECT" />
+                <action android:name="com.vpngate.android.action.NOTIFICATION_DISCONNECT" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

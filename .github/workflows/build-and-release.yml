@@ -85,17 +85,20 @@ jobs:
             exit 1
           }
 
-      - name: Prepare release signing keystore
+      - name: Prepare release signing keystore and minification config
         id: signing
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore"
           if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "${KEYSTORE_FILE}"
+            echo "Found Base64-encoded keystore secret; signing with secret keystore and enabling R8 minification & obfuscation."
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_FILE}"
             echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
             echo "keystore_password=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
             echo "key_alias=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_OUTPUT"
-            echo "key_password=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "key_password=${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "enable_minify=true" >> "$GITHUB_OUTPUT"
           else
+            echo "No Base64 keystore secret configured; generating CI signing keystore and building optimized release APK."
             keytool -genkeypair -v \
               -keystore "${KEYSTORE_FILE}" \
               -storetype PKCS12 \
@@ -108,6 +111,7 @@ jobs:
             echo "keystore_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
             echo "key_alias=vpngate" >> "$GITHUB_OUTPUT"
             echo "key_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
+            echo "enable_minify=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build signed Release and Debug APKs
@@ -116,11 +120,13 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ steps.signing.outputs.keystore_password }}
           ANDROID_KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
           ANDROID_KEY_PASSWORD: ${{ steps.signing.outputs.key_password }}
+          ENABLE_MINIFY: ${{ steps.signing.outputs.enable_minify }}
         run: |
           set -o pipefail
           gradle assembleRelease assembleDebug \
             -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
             -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
+            -PENABLE_MINIFY="${{ steps.signing.outputs.enable_minify }}" \
             --no-daemon --console=plain --stacktrace 2>&1 | tee gradle-build.log || {
               ERR_MSG=$(tail -n 60 gradle-build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
               echo "::error title=GradleBuildFailure::${ERR_MSG}"

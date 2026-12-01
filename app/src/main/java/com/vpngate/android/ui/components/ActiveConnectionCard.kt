@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,9 +30,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vpngate.android.model.NetworkSettings
 import com.vpngate.android.model.TunnelBenchmarkComparison
 import com.vpngate.android.model.VpnCredentials
+import com.vpngate.android.model.VpnProtocol
+import com.vpngate.android.model.VpnServer
 import com.vpngate.android.ui.theme.Amber400
 import com.vpngate.android.ui.theme.Emerald400
 import com.vpngate.android.ui.theme.Rose400
@@ -40,21 +46,32 @@ import com.vpngate.android.vpn.VpnStatus
 @Composable
 fun ActiveConnectionCard(
     vpnState: VpnConnectionSnapshot,
+    fallbackServer: VpnServer?,
+    fallbackProtocol: VpnProtocol?,
     credentials: VpnCredentials,
+    networkSettings: NetworkSettings,
     tunnelComparison: TunnelBenchmarkComparison?,
     isTestingTunnel: Boolean,
+    onManualConnectLast: (VpnServer, VpnProtocol) -> Unit,
     onDisconnect: () -> Unit,
     onTestTunnel: (String) -> Unit,
     onEditCredentials: () -> Unit,
+    onOpenNetworkSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeServer = vpnState.activeServer
+    val activeServer = vpnState.activeServer ?: fallbackServer
+    val activeProto = vpnState.activeProtocol ?: fallbackProtocol ?: activeServer?.selectedProtocol
     val statusColor = when (vpnState.status) {
         VpnStatus.CONNECTED -> Emerald400
-        VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> Amber400
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING, VpnStatus.DISCONNECTING -> Amber400
         VpnStatus.ERROR -> Rose400
         VpnStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+
+    val isActiveOrRetrying = vpnState.status == VpnStatus.CONNECTED ||
+        vpnState.status == VpnStatus.CONNECTING ||
+        vpnState.status == VpnStatus.RECONNECTING ||
+        vpnState.status == VpnStatus.DISCONNECTING
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -86,13 +103,20 @@ fun ActiveConnectionCard(
                                 else -> "VPN Tunnel Idle"
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = vpnState.errorMessage ?: vpnState.statusDetail,
+                            text = buildString {
+                                if (activeProto != null && activeServer != null) {
+                                    append("${activeProto.label} · ")
+                                }
+                                append(vpnState.errorMessage ?: vpnState.statusDetail)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (vpnState.status == VpnStatus.ERROR) Rose400 else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -102,7 +126,11 @@ fun ActiveConnectionCard(
                     color = statusColor.copy(alpha = 0.16f)
                 ) {
                     Text(
-                        text = vpnState.status.name,
+                        text = if (vpnState.status == VpnStatus.RECONNECTING) {
+                            "RETRY #${vpnState.reconnectAttempt}"
+                        } else {
+                            vpnState.status.name
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = statusColor,
@@ -113,7 +141,7 @@ fun ActiveConnectionCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Site Credentials Row
+            // Credentials & DNS/SNI Quick Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -121,7 +149,8 @@ fun ActiveConnectionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.VpnKey,
@@ -130,20 +159,44 @@ fun ActiveConnectionCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Credentials: ${credentials.username} / ${credentials.password}",
+                        text = buildString {
+                            append("Auth: ${credentials.username}/${credentials.password}")
+                            if (networkSettings.useCustomDns) {
+                                append(" · DNS ${networkSettings.primaryDns}")
+                            }
+                            if (networkSettings.useSniSpoofing && networkSettings.sniHostname.isNotBlank()) {
+                                append(" · SNI ${networkSettings.sniHostname}")
+                            }
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                OutlinedButton(
-                    onClick = onEditCredentials,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Edit Auth", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenNetworkSettings,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("DNS/SNI", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onEditCredentials,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Auth", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
-            if (vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING) {
+            if (isActiveOrRetrying) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -219,9 +272,28 @@ fun ActiveConnectionCard(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            if (vpnState.status == VpnStatus.CONNECTING) "Cancel" else "Disconnect"
+                            when (vpnState.status) {
+                                VpnStatus.RECONNECTING -> "Stop Reconnect"
+                                VpnStatus.CONNECTING -> "Cancel"
+                                else -> "Disconnect"
+                            }
                         )
                     }
+                }
+            } else if (activeServer != null && activeProto != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { onManualConnectLast(activeServer, activeProto) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Connect to ${activeServer.hostName} (${activeProto.shortLabel})")
                 }
             }
         }

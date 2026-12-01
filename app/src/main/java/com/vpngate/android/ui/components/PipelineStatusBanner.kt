@@ -19,22 +19,25 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vpngate.android.ui.PipelineStage
 
 @Composable
 fun PipelineStatusBanner(
     stage: PipelineStage,
-    message: String,
+    stageMessage: String,
+    sourceUrl: String?,
     completedCount: Int,
     targetCount: Int,
-    totalServers: Int,
+    errorBanner: String?,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBusy = stage == PipelineStage.FETCHING_SERVERS ||
@@ -73,25 +76,36 @@ fun PipelineStatusBanner(
                     tint = tint,
                     modifier = Modifier.size(20.dp)
                 )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (totalServers > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stageMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (!sourceUrl.isNullOrBlank()) {
                         Text(
-                            text = "$totalServers nodes",
+                            text = "Source: $sourceUrl",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+                if (stage == PipelineStage.ERROR || !errorBanner.isNullOrBlank()) {
+                    TextButton(onClick = onRetry) {
+                        Text("Retry")
+                    }
+                }
+            }
+
+            if (!errorBanner.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = errorBanner,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
 
             if (isBusy) {
