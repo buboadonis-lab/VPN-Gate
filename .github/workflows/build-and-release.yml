@@ -98,15 +98,16 @@ jobs:
           else
             keytool -genkeypair -v \
               -keystore "${KEYSTORE_FILE}" \
-              -storepass "vpngate-ci-store" \
+              -storetype PKCS12 \
+              -storepass "vpngate-ci-pass" \
               -alias "vpngate" \
-              -keypass "vpngate-ci-key" \
+              -keypass "vpngate-ci-pass" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=VPN Gate Android, OU=OpenSource, O=VPNGate, L=Tsukuba, C=JP"
             echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
-            echo "keystore_password=vpngate-ci-store" >> "$GITHUB_OUTPUT"
+            echo "keystore_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
             echo "key_alias=vpngate" >> "$GITHUB_OUTPUT"
-            echo "key_password=vpngate-ci-key" >> "$GITHUB_OUTPUT"
+            echo "key_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build signed Release and Debug APKs
