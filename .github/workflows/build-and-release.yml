@@ -79,9 +79,10 @@ jobs:
       - name: Run unit tests
         run: |
           set -o pipefail
-          gradle testDebugUnitTest --no-daemon --console=plain --stacktrace 2>&1 | tee gradle-test.log || {
-            ERR_MSG=$(tail -n 60 gradle-test.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
-            echo "::error title=GradleTestFailure::${ERR_MSG}"
+          gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee gradle-test.log || {
+            COMP_ERRS=$(grep -E "^e: |FAILURE:|> " gradle-test.log | head -n 30 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            TAIL_ERRS=$(tail -n 30 gradle-test.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=GradleTestFailure::${COMP_ERRS} || ${TAIL_ERRS}"
             exit 1
           }
 
@@ -127,9 +128,10 @@ jobs:
             -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
             -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
             -PENABLE_MINIFY="${{ steps.signing.outputs.enable_minify }}" \
-            --no-daemon --console=plain --stacktrace 2>&1 | tee gradle-build.log || {
-              ERR_MSG=$(tail -n 60 gradle-build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
-              echo "::error title=GradleBuildFailure::${ERR_MSG}"
+            --no-daemon --console=plain 2>&1 | tee gradle-build.log || {
+              COMP_ERRS=$(grep -E "^e: |FAILURE:|> |ERROR:|R8" gradle-build.log | head -n 30 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+              TAIL_ERRS=$(tail -n 30 gradle-build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=GradleBuildFailure::${COMP_ERRS} || ${TAIL_ERRS}"
               exit 1
             }
 

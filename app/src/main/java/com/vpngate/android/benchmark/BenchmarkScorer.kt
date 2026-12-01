@@ -74,8 +74,11 @@ object BenchmarkScorer {
         val serverCapacityMbps = server.speedMbps.coerceAtLeast(0.5)
 
         // Protocol overhead & latency efficiency factor
-        val protocolEfficiency = when (server.ovpnConfig.protocol) {
+        val protocolEfficiency = when (server.selectedProtocol) {
             VpnProtocol.UDP -> 0.90
+            VpnProtocol.IKEV2_IPSEC -> 0.88
+            VpnProtocol.MS_SSTP, VpnProtocol.SSL_VPN -> 0.83
+            VpnProtocol.L2TP_IPSEC -> 0.82
             VpnProtocol.TCP -> 0.80
             VpnProtocol.UNKNOWN -> 0.82
         }
