@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.NetworkInformation;
+using System.Security.Principal;
+using System.Text;
 using VPNGate.Windows.Data;
 using VPNGate.Windows.Models;
 
@@ -13,9 +15,11 @@ public sealed class WindowsVpnManager : IDisposable
     private readonly VpnGateApiClient _apiClient;
     private readonly string _workDir;
     private readonly string _pbkPath;
+    private readonly string _ovpnLogPath;
     private readonly CancellationTokenSource _monitorCts = new();
 
     private Process? _openVpnProcess;
+    private long _ovpnLogReadOffset;
     private VpnConnectionSnapshot _snapshot = new();
     private long _baselineRxBytes;
     private long _baselineTxBytes;
@@ -35,6 +39,7 @@ public sealed class WindowsVpnManager : IDisposable
         _workDir = Path.Combine(Path.GetTempPath(), "VPNGate-Portable");
         Directory.CreateDirectory(_workDir);
         _pbkPath = Path.Combine(_workDir, "vpngate.pbk");
+        _ovpnLogPath = Path.Combine(_workDir, "openvpn.log");
         _ = MonitorLoopAsync(_monitorCts.Token);
     }
 
@@ -97,8 +102,20 @@ public sealed class WindowsVpnManager : IDisposable
         var openVpnExe = FindOpenVpnExecutable();
         if (openVpnExe is null)
         {
+            // Seamless fallback to MS-SSTP if supported on this node
+            if (!string.IsNullOrWhiteSpace(server.SstpHostname) || server.EffectiveProtocols.Any(e => e.Protocol == VpnProtocol.MS_SSTP))
+            {
+                UpdateSnapshot(_snapshot with
+                {
+                    ActiveProtocol = VpnProtocol.MS_SSTP,
+                    StatusDetail = "openvpn.exe not found — connecting via native Windows MS-SSTP..."
+                });
+                await ConnectWindowsRasAsync(server, VpnProtocol.MS_SSTP, user, pass, dnsList);
+                return;
+            }
+
             throw new InvalidOperationException(
-                "openvpn.exe was not found. Install OpenVPN (or place openvpn.exe in .\\openvpn\\), or select MS-SSTP / L2TP / IKEv2 which work natively on Windows.");
+                "openvpn.exe was not found. Use the portable ZIP (which includes .\\openvpn\\) or install OpenVPN, or switch this server to MS-SSTP / L2TP / IKEv2.");
         }
 
         var ovpnInfo = server.OvpnConfig;
@@ -138,42 +155,28 @@ public sealed class WindowsVpnManager : IDisposable
         var ovpnPath = Path.Combine(_workDir, "active.ovpn");
         await File.WriteAllTextAsync(ovpnPath, prepared);
 
+        if (File.Exists(_ovpnLogPath))
+        {
+            try { File.Delete(_ovpnLogPath); } catch { }
+        }
+        _ovpnLogReadOffset = 0;
+
         CaptureAdapterBaseline();
 
+        // OpenVPN on Windows needs elevation (Wintun / route table) unless already Administrator
+        var isAdmin = IsProcessElevated();
         var psi = new ProcessStartInfo
         {
             FileName = openVpnExe,
-            Arguments = $"--config \"{ovpnPath}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
+            Arguments = $"--config \"{ovpnPath}\" --log \"{_ovpnLogPath}\"",
+            WorkingDirectory = Path.GetDirectoryName(openVpnExe) ?? _workDir,
+            UseShellExecute = !isAdmin,
+            Verb = isAdmin ? "" : "runas",
+            WindowStyle = ProcessWindowStyle.Hidden,
+            CreateNoWindow = isAdmin
         };
 
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        proc.OutputDataReceived += (_, e) =>
-        {
-            if (string.IsNullOrWhiteSpace(e.Data)) return;
-            var line = e.Data;
-            if (line.Contains("Initialization Sequence Completed", StringComparison.OrdinalIgnoreCase))
-            {
-                UpdateSnapshot(_snapshot with
-                {
-                    Status = VpnStatus.CONNECTED,
-                    StatusDetail = $"{protocol.FullLabel()} tunnel established",
-                    ErrorMessage = null
-                });
-            }
-            else if (line.Contains("AUTH_FAILED", StringComparison.OrdinalIgnoreCase))
-            {
-                UpdateSnapshot(_snapshot with
-                {
-                    Status = VpnStatus.ERROR,
-                    StatusDetail = "Auth Failed",
-                    ErrorMessage = "Server rejected credentials (AUTH_FAILED)."
-                });
-            }
-        };
         proc.Exited += (_, _) =>
         {
             if (!_manualDisconnectRequested && _snapshot.Status == VpnStatus.CONNECTED)
@@ -185,12 +188,23 @@ public sealed class WindowsVpnManager : IDisposable
                     Traffic = new VpnTrafficStats()
                 });
             }
+            else if (!_manualDisconnectRequested && _snapshot.Status == VpnStatus.CONNECTING)
+            {
+                var logTail = ReadOpenVpnLogTail();
+                UpdateSnapshot(_snapshot with
+                {
+                    Status = VpnStatus.ERROR,
+                    StatusDetail = "OpenVPN exited before connecting",
+                    ErrorMessage = string.IsNullOrWhiteSpace(logTail)
+                        ? "OpenVPN exited unexpectedly (UAC canceled or driver missing)."
+                        : logTail,
+                    Traffic = new VpnTrafficStats()
+                });
+            }
         };
 
         _openVpnProcess = proc;
         proc.Start();
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
     }
 
     private async Task ConnectWindowsRasAsync(
@@ -201,80 +215,93 @@ public sealed class WindowsVpnManager : IDisposable
         List<string> dnsList)
     {
         var ep = server.EndpointFor(protocol);
-        var host = string.IsNullOrWhiteSpace(ep.Hostname)
-            ? (server.SstpHostname ?? (string.IsNullOrWhiteSpace(server.Ip) ? server.HostName : server.Ip))
-            : ep.Hostname;
+        // For MS-SSTP / SSL-VPN, Windows SChannel validates TLS CN against hostname (typically *.opengw.net)
+        var preferredHost = !string.IsNullOrWhiteSpace(server.SstpHostname)
+            ? server.SstpHostname!
+            : !string.IsNullOrWhiteSpace(ep.Hostname)
+                ? ep.Hostname
+                : (!string.IsNullOrWhiteSpace(server.HostName) ? server.HostName : server.Ip);
 
-        var targetAddress = protocol is VpnProtocol.MS_SSTP or VpnProtocol.SSL_VPN && ep.Port != 443
-            ? $"{host}:{ep.Port}"
-            : host;
-
-        // VpnStrategy: 5 = SSTP only, 4 = L2TP only, 7 = IKEv2 only
-        var strategy = protocol switch
+        var host = preferredHost.Split(':')[0].Trim();
+        var tunnelType = protocol switch
         {
-            VpnProtocol.L2TP_IPSEC => 4,
-            VpnProtocol.IKEV2_IPSEC => 7,
-            _ => 5
+            VpnProtocol.L2TP_IPSEC => "L2tp",
+            VpnProtocol.IKEV2_IPSEC => "Ikev2",
+            _ => "Sstp"
         };
 
-        var primaryDns = dnsList.ElementAtOrDefault(0) ?? "0.0.0.0";
-        var secondaryDns = dnsList.ElementAtOrDefault(1) ?? "0.0.0.0";
-        var customDnsFlag = dnsList.Count > 0 ? 1 : 0;
+        var psk = string.IsNullOrWhiteSpace(server.IpsecPsk) ? "vpn" : server.IpsecPsk!.Replace("'", "''");
+        var escapedHost = host.Replace("'", "''");
 
-        var pbkContent = $"""
-            [{RasEntryName}]
-            Encoding=1
-            Type=2
-            AutoLogon=0
-            UseRasCredentials=1
-            DialParamsUID=1
-            Guid=11223344556677889900AABBCCDDEEFF
-            VpnStrategy={strategy}
-            DataEncryption=256
-            RequiresPap=1
-            RequiresChap=1
-            RequiresMSChap2=1
-            IpPrioritizeRemote=1
-            IpDnsAddress={primaryDns}
-            IpDns2Address={secondaryDns}
-            IpNameAssign={(customDnsFlag == 1 ? 2 : 1)}
-            NetbiosFlags=0
-            MEDIA=rastapi
-            Port=VPN2-0
-            Device=WAN Miniport (SSTP)
-            DEVICE=vpn
-            PhoneNumber={targetAddress}
-            """;
-
-        await File.WriteAllTextAsync(_pbkPath, pbkContent);
-
+        // Let Windows' built-in VpnClient PowerShell module create a valid user-scope RAS profile
+        var psScript = new StringBuilder();
+        psScript.AppendLine($"Remove-VpnConnection -Name '{RasEntryName}' -Force -ErrorAction SilentlyContinue;");
         if (protocol == VpnProtocol.L2TP_IPSEC)
         {
-            var psk = string.IsNullOrWhiteSpace(server.IpsecPsk) ? "vpn" : server.IpsecPsk!;
-            // Configure L2TP PSK cleanly if needed via PowerShell Add-VpnConnection fallback
-            await RunProcessCaptureAsync("powershell.exe",
-                $"-NoProfile -NonInteractive -Command \"try {{ Remove-VpnConnection -Name '{RasEntryName}' -Force -ErrorAction SilentlyContinue; Add-VpnConnection -Name '{RasEntryName}' -ServerAddress '{host}' -TunnelType L2tp -L2tpPsk '{psk}' -AuthenticationMethod Pap,Chap,MSChapv2 -RememberCredential:$false -Force }} catch {{}}\"");
+            psScript.AppendLine(
+                $"Add-VpnConnection -Name '{RasEntryName}' -ServerAddress '{escapedHost}' -TunnelType L2tp -L2tpPsk '{psk}' -AuthenticationMethod Pap,Chap,MSChapv2 -EncryptionLevel Optional -RememberCredential:$false -ErrorAction Stop;");
+        }
+        else if (protocol == VpnProtocol.IKEV2_IPSEC)
+        {
+            psScript.AppendLine(
+                $"Add-VpnConnection -Name '{RasEntryName}' -ServerAddress '{escapedHost}' -TunnelType Ikev2 -AuthenticationMethod EAP -EncryptionLevel Required -RememberCredential:$false -ErrorAction Stop;");
+        }
+        else
+        {
+            psScript.AppendLine(
+                $"Add-VpnConnection -Name '{RasEntryName}' -ServerAddress '{escapedHost}' -TunnelType Sstp -AuthenticationMethod Pap,Chap,MSChapv2 -EncryptionLevel Optional -RememberCredential:$false -ErrorAction Stop;");
+        }
 
-            var l2tpRes = await RunProcessCaptureAsync("rasdial.exe", $"\"{RasEntryName}\" \"{user}\" \"{pass}\"");
-            if (l2tpRes.ExitCode == 0)
+        if (dnsList.Count > 0)
+        {
+            var dnsArgs = string.Join(",", dnsList.Select(d => $"'{d.Replace("'", "")}'"));
+            psScript.AppendLine(
+                $"Set-DnsClientServerAddress -InterfaceAlias '{RasEntryName}' -ServerAddresses ({dnsArgs}) -ErrorAction SilentlyContinue;");
+        }
+
+        var psRes = await RunProcessCaptureAsync("powershell.exe",
+            $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{psScript}\"");
+
+        var useTempPbkFallback = psRes.ExitCode != 0;
+        if (useTempPbkFallback)
+        {
+            // Clean fallback .pbk without hardcoded Port=VPN2-0 or :443 suffix
+            var strategy = protocol switch
             {
-                CaptureAdapterBaseline();
-                UpdateSnapshot(_snapshot with
-                {
-                    Status = VpnStatus.CONNECTED,
-                    StatusDetail = $"{protocol.FullLabel()} tunnel established",
-                    ErrorMessage = null
-                });
-                return;
-            }
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(l2tpRes.Output)
-                ? "Windows L2TP/IPsec connection failed."
-                : l2tpRes.Output.Trim());
+                VpnProtocol.L2TP_IPSEC => 4,
+                VpnProtocol.IKEV2_IPSEC => 7,
+                _ => 5
+            };
+            var primaryDns = dnsList.ElementAtOrDefault(0) ?? "0.0.0.0";
+            var secondaryDns = dnsList.ElementAtOrDefault(1) ?? "0.0.0.0";
+            var pbkContent = $"""
+                [{RasEntryName}]
+                Encoding=1
+                Type=2
+                AutoLogon=0
+                UseRasCredentials=1
+                VpnStrategy={strategy}
+                DataEncryption=8
+                RequiresPap=1
+                RequiresChap=1
+                RequiresMSChap2=1
+                IpPrioritizeRemote=1
+                IpDnsAddress={primaryDns}
+                IpDns2Address={secondaryDns}
+                IpNameAssign={(dnsList.Count > 0 ? 2 : 1)}
+                MEDIA=rastapi
+                DEVICE=vpn
+                PhoneNumber={host}
+                """;
+            await File.WriteAllTextAsync(_pbkPath, pbkContent);
         }
 
         CaptureAdapterBaseline();
-        var res = await RunProcessCaptureAsync("rasdial.exe",
-            $"\"{RasEntryName}\" \"{user}\" \"{pass}\" /PHONEBOOK:\"{_pbkPath}\"");
+        var dialArgs = useTempPbkFallback
+            ? $"\"{RasEntryName}\" \"{user}\" \"{pass}\" /PHONEBOOK:\"{_pbkPath}\""
+            : $"\"{RasEntryName}\" \"{user}\" \"{pass}\"";
+
+        var res = await RunProcessCaptureAsync("rasdial.exe", dialArgs);
 
         if (res.ExitCode == 0)
         {
@@ -284,12 +311,11 @@ public sealed class WindowsVpnManager : IDisposable
                 StatusDetail = $"{protocol.FullLabel()} tunnel established",
                 ErrorMessage = null
             });
+            return;
         }
-        else
-        {
-            var detail = string.IsNullOrWhiteSpace(res.Output) ? $"rasdial exited with code {res.ExitCode}" : res.Output.Trim();
-            throw new InvalidOperationException(detail);
-        }
+
+        var friendly = FormatRasDialError(res.ExitCode, res.Output, protocol);
+        throw new InvalidOperationException(friendly);
     }
 
     public Task DisconnectAsync()
@@ -332,13 +358,19 @@ public sealed class WindowsVpnManager : IDisposable
         {
             try
             {
-                await Task.Delay(1000, ct);
+                await Task.Delay(800, ct);
+
+                // Poll OpenVPN log file when using OpenVPN
+                if (_snapshot.ActiveProtocol?.IsOpenVpn() == true &&
+                    _snapshot.Status is VpnStatus.CONNECTING or VpnStatus.CONNECTED)
+                {
+                    PollOpenVpnLog();
+                }
 
                 // Reconcile RAS status & live tunnel RX/TX counters
                 if (_snapshot.Status == VpnStatus.CONNECTED)
                 {
-                    var isRas = _snapshot.ActiveProtocol?.IsWindowsRas() == true;
-                    if (isRas)
+                    if (_snapshot.ActiveProtocol?.IsWindowsRas() == true)
                     {
                         var rasCheck = await RunProcessCaptureAsync("rasdial.exe", "");
                         var stillUp = rasCheck.Output.Contains(RasEntryName, StringComparison.OrdinalIgnoreCase);
@@ -362,6 +394,60 @@ public sealed class WindowsVpnManager : IDisposable
                 break;
             }
             catch { }
+        }
+    }
+
+    private void PollOpenVpnLog()
+    {
+        try
+        {
+            if (!File.Exists(_ovpnLogPath)) return;
+            using var fs = new FileStream(_ovpnLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length <= _ovpnLogReadOffset) return;
+            fs.Seek(_ovpnLogReadOffset, SeekOrigin.Begin);
+            using var sr = new StreamReader(fs);
+            var chunk = sr.ReadToEnd();
+            _ovpnLogReadOffset = fs.Position;
+
+            foreach (var line in chunk.Split('\n'))
+            {
+                if (line.Contains("Initialization Sequence Completed", StringComparison.OrdinalIgnoreCase))
+                {
+                    var proto = _snapshot.ActiveProtocol ?? VpnProtocol.TCP;
+                    UpdateSnapshot(_snapshot with
+                    {
+                        Status = VpnStatus.CONNECTED,
+                        StatusDetail = $"{proto.FullLabel()} tunnel established",
+                        ErrorMessage = null
+                    });
+                }
+                else if (line.Contains("AUTH_FAILED", StringComparison.OrdinalIgnoreCase))
+                {
+                    UpdateSnapshot(_snapshot with
+                    {
+                        Status = VpnStatus.ERROR,
+                        StatusDetail = "Auth Failed",
+                        ErrorMessage = "Server rejected credentials (AUTH_FAILED)."
+                    });
+                }
+            }
+        }
+        catch { }
+    }
+
+    private string ReadOpenVpnLogTail()
+    {
+        try
+        {
+            if (!File.Exists(_ovpnLogPath)) return "";
+            using var fs = new FileStream(_ovpnLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var sr = new StreamReader(fs);
+            var lines = sr.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return string.Join(" | ", lines.TakeLast(4).Select(l => l.Trim()));
+        }
+        catch
+        {
+            return "";
         }
     }
 
@@ -444,6 +530,41 @@ public sealed class WindowsVpnManager : IDisposable
 
         var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
         return pathDirs.Select(d => Path.Combine(d.Trim(), "openvpn.exe")).FirstOrDefault(File.Exists);
+    }
+
+    private static bool IsProcessElevated()
+    {
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string FormatRasDialError(int exitCode, string rawOutput, VpnProtocol protocol)
+    {
+        var clean = rawOutput.Replace("\r", " ").Replace("\n", " ").Trim();
+        if (clean.Contains("0x800B0109", StringComparison.OrdinalIgnoreCase) ||
+            clean.Contains("0x800B010F", StringComparison.OrdinalIgnoreCase) ||
+            clean.Contains("certificate", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Windows rejected this {protocol.ShortLabel()} node's self-signed TLS certificate ({clean}). Try OpenVPN TCP/UDP or L2TP/IPsec on this server, or another MS-SSTP node with a trusted certificate.";
+        }
+        if (clean.Contains("809", StringComparison.OrdinalIgnoreCase) || clean.Contains("800", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Remote {protocol.ShortLabel()} server unreachable or blocked ({clean}). Try OpenVPN TCP/UDP or another node.";
+        }
+        if (clean.Contains("691", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Authentication failed ({clean}). Check credentials in Settings (default: vpn / vpn).";
+        }
+        return string.IsNullOrWhiteSpace(clean)
+            ? $"Windows VPN connection failed (exit code {exitCode})."
+            : clean;
     }
 
     private static async Task<(int ExitCode, string Output)> RunProcessCaptureAsync(string exe, string args)

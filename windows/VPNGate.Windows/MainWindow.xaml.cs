@@ -38,6 +38,15 @@ public partial class MainWindow : Window
     private async void RefreshIp_Click(object sender, RoutedEventArgs e) =>
         await _vm.RefreshPublicIpAsync();
 
+    private void ToggleRecent_Click(object sender, MouseButtonEventArgs e) =>
+        _vm.RecentExpanded = !_vm.RecentExpanded;
+
+    private void ProtocolFilterChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string filterName })
+            _vm.ProtocolFilter = filterName;
+    }
+
     private async void ConnectRecent_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ConnectionHistoryEntry entry })
@@ -94,11 +103,13 @@ public partial class MainWindow : Window
         if (e.OriginalSource is DependencyObject dep && IsInsideButton(dep)) return;
         if (sender is FrameworkElement { Tag: ServerCardVm card })
         {
+            var isDetailActive = card.HideCardConnect;
             var dlg = new ServerDetailWindow(
                 card.Server,
                 card.Benchmark,
                 _vm.BaselineMetrics,
                 _vm.Credentials,
+                isActiveOrConnecting: isDetailActive,
                 onSelectProtocol: proto => _vm.SelectServerProtocol(card.Server, proto),
                 onEdit: () => OpenConfigEditor(card.Server),
                 onDelete: card.Server.IsManual ? () => _vm.DeleteServer(card.Server.Id) : null,

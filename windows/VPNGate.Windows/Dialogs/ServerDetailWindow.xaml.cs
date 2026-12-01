@@ -20,6 +20,7 @@ public partial class ServerDetailWindow : Window
         ServerBenchmarkResult benchmark,
         BaselineConnectionMetrics? baseline,
         VpnCredentials credentials,
+        bool isActiveOrConnecting,
         Action<VpnProtocol> onSelectProtocol,
         Action onEdit,
         Action? onDelete,
@@ -33,6 +34,8 @@ public partial class ServerDetailWindow : Window
         _onDelete = onDelete;
         _onTestServer = onTestServer;
         _onConnect = onConnect;
+
+        if (isActiveOrConnecting) ConnectBtn.Visibility = Visibility.Collapsed;
 
         TitleText.Text = $"{server.CountryLong} ({server.CountryShort})";
         SubtitleText.Text = $"{server.HostName} · {server.Ip}:{server.PrimaryPort} ({server.SelectedProtocol.FullLabel()})";

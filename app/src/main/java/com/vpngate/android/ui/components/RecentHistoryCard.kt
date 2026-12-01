@@ -46,6 +46,7 @@ fun RecentHistoryCard(
     history: List<ConnectionHistoryEntry>,
     activeServerId: String?,
     isConnected: Boolean,
+    isConnectionInProgress: Boolean,
     onConnectHistory: (VpnServer, VpnProtocol) -> Unit,
     onEditHistoryServer: (VpnServer) -> Unit,
     modifier: Modifier = Modifier
@@ -160,15 +161,18 @@ fun RecentHistoryCard(
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
-                            FilledTonalIconButton(
-                                onClick = { onConnectHistory(server, entry.connectedProtocol) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Connect",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            val hideRecentConnect = activeServerId == server.id && (isConnected || isConnectionInProgress)
+                            if (!hideRecentConnect) {
+                                FilledTonalIconButton(
+                                    onClick = { onConnectHistory(server, entry.connectedProtocol) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Connect",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

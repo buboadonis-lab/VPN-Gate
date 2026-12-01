@@ -41,7 +41,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Button Grid.Column="0" Content="Test Server" Style="{StaticResource OutlineButton}" Click="Test_Click"/>
-                <Button Grid.Column="2" Content="Connect" Style="{StaticResource PrimaryButton}" Click="Connect_Click"/>
+                <Button x:Name="ConnectBtn" Grid.Column="2" Content="Connect" Style="{StaticResource PrimaryButton}" Click="Connect_Click"/>
             </Grid>
         </StackPanel>
     </ScrollViewer>

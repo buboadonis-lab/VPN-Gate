@@ -46,6 +46,7 @@ fun ServerCard(
     baseline: BaselineConnectionMetrics?,
     isActiveServer: Boolean,
     isConnected: Boolean,
+    isConnectionInProgress: Boolean,
     onProtocolSelect: (VpnProtocol) -> Unit,
     onEditClick: () -> Unit,
     onConnectClick: () -> Unit,
@@ -267,22 +268,27 @@ fun ServerCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onConnectClick,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = if (isActiveServer && isConnected) {
-                        ButtonDefaults.buttonColors(containerColor = Emerald400)
-                    } else {
-                        ButtonDefaults.buttonColors()
+                val hideCardConnect = isActiveServer && (isConnected || isConnectionInProgress)
+                if (hideCardConnect) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = (if (isConnected) Emerald400 else Amber400).copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = if (isConnected) "Connected · Manage above" else "Connecting · Manage above",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isConnected) Emerald400 else Amber400,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
-                ) {
-                    Text(
-                        when {
-                            isActiveServer && isConnected -> "Connected"
-                            isActiveServer -> "Reconnect (${server.selectedProtocol.shortLabel})"
-                            else -> "Connect ${server.selectedProtocol.shortLabel}"
-                        }
-                    )
+                } else {
+                    Button(
+                        onClick = onConnectClick,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Connect ${server.selectedProtocol.shortLabel}")
+                    }
                 }
             }
         }

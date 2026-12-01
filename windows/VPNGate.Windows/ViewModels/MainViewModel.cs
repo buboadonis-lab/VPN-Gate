@@ -2,10 +2,13 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Media;
 using VPNGate.Windows.Benchmark;
 using VPNGate.Windows.Data;
 using VPNGate.Windows.Models;
 using VPNGate.Windows.Vpn;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
 
 namespace VPNGate.Windows.ViewModels;
 
@@ -17,6 +20,12 @@ public sealed class ProtocolChipVm
     public bool IsSelected { get; init; }
 }
 
+public sealed class FilterChipVm
+{
+    public string Label { get; init; } = "";
+    public bool IsSelected { get; init; }
+}
+
 public sealed class ServerCardVm
 {
     public int Rank { get; init; }
@@ -24,6 +33,7 @@ public sealed class ServerCardVm
     public ServerBenchmarkResult Benchmark { get; init; } = null!;
     public bool IsActive { get; init; }
     public bool IsConnected { get; init; }
+    public bool IsConnectingOrActive { get; init; }
 
     public string TitleLine => $"{Server.CountryLong} ({Server.CountryShort})";
     public string SubtitleLine => $"{Server.HostName} · {Server.Ip}:{Server.PrimaryPort}";
@@ -32,15 +42,47 @@ public sealed class ServerCardVm
     public string GatePingText => Server.PingMs is int p ? $"{p} ms" : "--";
     public string QualityText => $"{(int)Server.SessionsAndQualityScore}/100";
     public string UptimeText => $"Uptime {FormatUtils.FormatUptime(Server.UptimeMs)} · {Server.LogType}";
-    public string ConnectButtonText => IsActive && IsConnected
-        ? "Connected"
-        : $"Connect {Server.SelectedProtocol.ShortLabel()}";
+    public string ConnectButtonText => $"Connect {Server.SelectedProtocol.ShortLabel()}";
+
+    public bool HideCardConnect => IsActive && (IsConnected || IsConnectingOrActive);
+    public Visibility ConnectButtonVisibility => HideCardConnect ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ActiveBadgeVisibility => HideCardConnect ? Visibility.Visible : Visibility.Collapsed;
+    public string ActiveBadgeText => IsConnected ? "Connected · Manage above" : "Connecting · Manage above";
+    public Brush ActiveBadgeBg => new SolidColorBrush(IsConnected
+        ? Color.FromArgb(40, 52, 211, 153)
+        : Color.FromArgb(40, 251, 191, 36));
+    public Brush ActiveBadgeFg => new SolidColorBrush(IsConnected
+        ? Color.FromRgb(52, 211, 153)
+        : Color.FromRgb(251, 191, 36));
+
     public string? CustomBadge => Server.IsManual ? "Manual" : Server.IsEdited ? "Edited" : null;
     public Visibility CustomBadgeVisibility => CustomBadge is null ? Visibility.Collapsed : Visibility.Visible;
+
     public string? ScoreBadge => Benchmark.Status == BenchmarkStatus.UNTESTED
         ? null
         : Benchmark.Reachable ? $"{(int)Benchmark.BenchmarkScore}/100" : "Unreachable";
     public Visibility ScoreBadgeVisibility => ScoreBadge is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Brush ScoreBadgeBg => Benchmark.Status switch
+    {
+        BenchmarkStatus.PASS => Benchmark.BenchmarkScore >= 75
+            ? new SolidColorBrush(Color.FromArgb(40, 52, 211, 153))
+            : new SolidColorBrush(Color.FromArgb(40, 56, 189, 248)),
+        BenchmarkStatus.SLOW => new SolidColorBrush(Color.FromArgb(40, 251, 191, 36)),
+        BenchmarkStatus.UNREACHABLE => new SolidColorBrush(Color.FromArgb(40, 251, 113, 133)),
+        _ => new SolidColorBrush(Color.FromArgb(40, 56, 189, 248))
+    };
+
+    public Brush ScoreBadgeFg => Benchmark.Status switch
+    {
+        BenchmarkStatus.PASS => Benchmark.BenchmarkScore >= 75
+            ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+            : new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+        BenchmarkStatus.SLOW => new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+        BenchmarkStatus.UNREACHABLE => new SolidColorBrush(Color.FromRgb(251, 113, 133)),
+        _ => new SolidColorBrush(Color.FromRgb(56, 189, 248))
+    };
+
     public string BenchmarkSummary => Benchmark.Status == BenchmarkStatus.UNTESTED
         ? ""
         : Benchmark.Reachable && Benchmark.MeasuredPingMs is int mp
@@ -62,6 +104,8 @@ public sealed class ServerCardVm
 public sealed class RecentEntryVm
 {
     public ConnectionHistoryEntry Entry { get; init; } = null!;
+    public bool HideConnect { get; init; }
+    public Visibility ConnectVisibility => HideConnect ? Visibility.Collapsed : Visibility.Visible;
     public string Title => $"{Entry.Server.HostName} · {Entry.ConnectedProtocol.ShortLabel()}";
     public string Subtitle
     {
@@ -99,6 +143,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _selectedCountry = "All Countries";
     private string _searchQuery = "";
     private bool _reachableOnly;
+    private bool _recentExpanded;
     private bool _isBusy;
     private bool _isTestingTunnel;
     private string _statusMessage = "Tap \"Update List\" to download servers, or + to add manually.";
@@ -111,8 +156,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<ServerCardVm> DisplayedServers { get; } = new();
     public ObservableCollection<RecentEntryVm> RecentItems { get; } = new();
     public ObservableCollection<string> CountryChoices { get; } = new() { "All Countries" };
+    public ObservableCollection<FilterChipVm> ProtocolChipsBar { get; } = new();
 
-    public List<string> ProtocolFilterChoices { get; } = new()
+    private static readonly string[] ProtocolFilterNames =
     {
         "All", "OpenVPN TCP", "OpenVPN UDP", "MS-SSTP", "SSL-VPN", "L2TP/IPsec", "IKEv2", "Manual"
     };
@@ -159,8 +205,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string SearchQuery
     {
         get => _searchQuery;
-        set { _searchQuery = value; OnPropertyChanged(); RefreshDisplayedServers(); }
+        set
+        {
+            _searchQuery = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SearchPlaceholderVisibility));
+            RefreshDisplayedServers();
+        }
     }
+
+    public Visibility SearchPlaceholderVisibility =>
+        string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
 
     public string SelectedCountry
     {
@@ -171,7 +226,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string ProtocolFilter
     {
         get => _protocolFilter;
-        set { _protocolFilter = value; OnPropertyChanged(); RefreshDisplayedServers(); }
+        set
+        {
+            _protocolFilter = value;
+            OnPropertyChanged();
+            RebuildProtocolChipsBar();
+            RefreshDisplayedServers();
+        }
     }
 
     public bool ReachableOnly
@@ -179,6 +240,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _reachableOnly;
         set { _reachableOnly = value; OnPropertyChanged(); RefreshDisplayedServers(); }
     }
+
+    public bool RecentExpanded
+    {
+        get => _recentExpanded;
+        set
+        {
+            _recentExpanded = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RecentListVisibility));
+            OnPropertyChanged(nameof(RecentChevronText));
+        }
+    }
+
+    public Visibility RecentListVisibility => _recentExpanded ? Visibility.Visible : Visibility.Collapsed;
+    public string RecentChevronText => _recentExpanded ? "▴" : "▾";
+    public string RecentHeaderText => $"Recent Connected ({_recentHistory.Count}/5)";
 
     public SortOption SelectedSort
     {
@@ -210,11 +287,42 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string HeroStatusBadge => _vpnState.Status.ToString();
+
+    public Brush HeroStatusFg => _vpnState.Status switch
+    {
+        VpnStatus.CONNECTED => new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING =>
+            new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+        VpnStatus.ERROR => new SolidColorBrush(Color.FromRgb(251, 113, 133)),
+        _ => new SolidColorBrush(Color.FromRgb(148, 163, 184))
+    };
+
+    public Brush HeroStatusBg => _vpnState.Status switch
+    {
+        VpnStatus.CONNECTED => new SolidColorBrush(Color.FromArgb(40, 52, 211, 153)),
+        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING =>
+            new SolidColorBrush(Color.FromArgb(40, 251, 191, 36)),
+        VpnStatus.ERROR => new SolidColorBrush(Color.FromArgb(40, 251, 113, 133)),
+        _ => new SolidColorBrush(Color.FromArgb(40, 148, 163, 184))
+    };
+
+    public Brush HeroSubtitleFg => _vpnState.Status == VpnStatus.ERROR
+        ? new SolidColorBrush(Color.FromRgb(251, 113, 133))
+        : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+
     public bool IsConnectedOrActive => _vpnState.Status is VpnStatus.CONNECTED or VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING;
     public Visibility ActiveControlsVisibility => IsConnectedOrActive ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ConnectLastVisibility => !IsConnectedOrActive && LastConnectedServer is not null ? Visibility.Visible : Visibility.Collapsed;
     public Visibility TestTunnelVisibility => _vpnState.Status == VpnStatus.CONNECTED ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RecentSectionVisibility => _recentHistory.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyStateVisibility => DisplayedServers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string DisconnectButtonText => _vpnState.Status switch
+    {
+        VpnStatus.CONNECTING => "Cancel",
+        VpnStatus.RECONNECTING => "Stop Retry",
+        _ => "Disconnect"
+    };
 
     public string ConnectLastButtonText
     {
@@ -251,11 +359,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public Brush PublicIpFg => _vpnState.Status == VpnStatus.CONNECTED
+        ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+        : new SolidColorBrush(Color.FromRgb(56, 189, 248));
+
     public string ServerCountSummary =>
         $"{DisplayedServers.Count} of {_allServers.Count} servers · {StatusMessage}";
 
     private VpnServer? LastConnectedServer =>
-        _allServers.FirstOrNullOrDefault(s => s.Id == _lastConnectedServerId) ?? _recentHistory.FirstOrDefault()?.Server;
+        _allServers.FirstOrDefault(s => s.Id == _lastConnectedServerId) ?? _recentHistory.FirstOrDefault()?.Server;
 
     private void LoadSavedState()
     {
@@ -278,10 +390,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_allServers.Count > 0)
             StatusMessage = $"Saved {_allServers.Count} configurations";
 
+        RebuildProtocolChipsBar();
         RebuildCountries();
         RebuildRecent();
         RefreshDisplayedServers();
         NotifyHeroProperties();
+    }
+
+    private void RebuildProtocolChipsBar()
+    {
+        ProtocolChipsBar.Clear();
+        foreach (var name in ProtocolFilterNames)
+        {
+            ProtocolChipsBar.Add(new FilterChipVm
+            {
+                Label = name,
+                IsSelected = name == _protocolFilter
+            });
+        }
     }
 
     public async Task FetchServersManuallyAsync()
@@ -504,13 +630,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     .Concat(_recentHistory.Where(e => !(e.Server.Id == entry.Server.Id && e.ConnectedProtocol == proto)))
                     .Take(ConnectionHistoryEntry.MaxHistoryItems)
                     .ToList();
-                RebuildRecent();
                 SaveAll();
                 _ = RefreshPublicIpAsync();
             }
 
             _tray.Update(snapshot, _publicIpInfo);
             NotifyHeroProperties();
+            RebuildRecent();
             RefreshDisplayedServers();
         });
     }
@@ -520,10 +646,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(HeroTitle));
         OnPropertyChanged(nameof(HeroSubtitle));
         OnPropertyChanged(nameof(HeroStatusBadge));
+        OnPropertyChanged(nameof(HeroStatusBg));
+        OnPropertyChanged(nameof(HeroStatusFg));
+        OnPropertyChanged(nameof(HeroSubtitleFg));
+        OnPropertyChanged(nameof(PublicIpFg));
         OnPropertyChanged(nameof(IsConnectedOrActive));
         OnPropertyChanged(nameof(ActiveControlsVisibility));
         OnPropertyChanged(nameof(ConnectLastVisibility));
         OnPropertyChanged(nameof(TestTunnelVisibility));
+        OnPropertyChanged(nameof(DisconnectButtonText));
         OnPropertyChanged(nameof(ConnectLastButtonText));
         OnPropertyChanged(nameof(DownloadSpeedText));
         OnPropertyChanged(nameof(UploadSpeedText));
@@ -565,21 +696,25 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         });
 
         var sorted = ServerSorter.SortBenchmarked(filtered, _sortOption);
+        var activeId = _vpnState.ActiveServer?.Id;
+        var isInProgressOrConnected = IsConnectedOrActive;
+
         DisplayedServers.Clear();
         for (var i = 0; i < sorted.Count; i++)
         {
             var item = sorted[i];
-            var active = _vpnState.ActiveServer?.Id == item.Server.Id;
             DisplayedServers.Add(new ServerCardVm
             {
                 Rank = i + 1,
                 Server = item.Server,
                 Benchmark = item.Benchmark,
-                IsActive = active,
-                IsConnected = _vpnState.Status == VpnStatus.CONNECTED
+                IsActive = activeId == item.Server.Id,
+                IsConnected = _vpnState.Status == VpnStatus.CONNECTED,
+                IsConnectingOrActive = isInProgressOrConnected
             });
         }
         OnPropertyChanged(nameof(ServerCountSummary));
+        OnPropertyChanged(nameof(EmptyStateVisibility));
     }
 
     private void RebuildCountries()
@@ -593,10 +728,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void RebuildRecent()
     {
+        var activeId = _vpnState.ActiveServer?.Id;
+        var busyOrConnected = IsConnectedOrActive;
         RecentItems.Clear();
         foreach (var entry in _recentHistory)
-            RecentItems.Add(new RecentEntryVm { Entry = entry });
+        {
+            RecentItems.Add(new RecentEntryVm
+            {
+                Entry = entry,
+                HideConnect = activeId == entry.Server.Id && busyOrConnected
+            });
+        }
         OnPropertyChanged(nameof(RecentSectionVisibility));
+        OnPropertyChanged(nameof(RecentHeaderText));
     }
 
     private static VpnServer ApplyPreferredProtocol(VpnServer server, VpnProtocol? preferred)
@@ -630,10 +774,4 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
     public void Dispose() => _vpnManager.Dispose();
-}
-
-internal static class LinqCompatExtensions
-{
-    public static T? FirstOrNullOrDefault<T>(this IEnumerable<T> source, Func<T, bool> predicate) where T : class =>
-        source.FirstOrDefault(predicate);
 }

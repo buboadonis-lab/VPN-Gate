@@ -41,6 +41,7 @@ fun ServerDetailSheet(
     item: BenchmarkedVpnServer,
     baseline: BaselineConnectionMetrics?,
     credentials: VpnCredentials,
+    isActiveOrConnecting: Boolean = false,
     onDismiss: () -> Unit,
     onSelectProtocol: (VpnProtocol) -> Unit,
     onEditConfig: () -> Unit,
@@ -208,12 +209,14 @@ fun ServerDetailSheet(
                 ) {
                     Text("Test Server")
                 }
-                Button(
-                    onClick = onConnect,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Connect ${server.selectedProtocol.shortLabel}", fontWeight = FontWeight.SemiBold)
+                if (!isActiveOrConnecting) {
+                    Button(
+                        onClick = onConnect,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Connect ${server.selectedProtocol.shortLabel}", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

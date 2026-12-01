@@ -222,12 +222,16 @@ fun VpnGateApp(
             }
 
             // 3. Compact collapsible Recent Connected (Last 5) — only shown when there is history
+            val isConnectionInProgress = vpnState.status == VpnStatus.CONNECTING ||
+                vpnState.status == VpnStatus.RECONNECTING ||
+                vpnState.status == VpnStatus.DISCONNECTING
             if (uiState.recentHistory.isNotEmpty()) {
                 item(key = "recent_history_card") {
                     RecentHistoryCard(
                         history = uiState.recentHistory,
                         activeServerId = vpnState.activeServer?.id,
                         isConnected = vpnState.status == VpnStatus.CONNECTED,
+                        isConnectionInProgress = isConnectionInProgress,
                         onConnectHistory = onConnectServer,
                         onEditHistoryServer = { server -> viewModel.openEditConfigDialog(server) }
                     )
@@ -419,6 +423,7 @@ fun VpnGateApp(
                         baseline = uiState.baselineMetrics,
                         isActiveServer = isActive,
                         isConnected = vpnState.status == VpnStatus.CONNECTED,
+                        isConnectionInProgress = isConnectionInProgress,
                         onProtocolSelect = { proto -> viewModel.updateServerProtocol(item.server.id, proto) },
                         onEditClick = { viewModel.openEditConfigDialog(item.server) },
                         onConnectClick = {
@@ -451,10 +456,16 @@ fun VpnGateApp(
     }
 
     uiState.selectedServerForDetails?.let { detail ->
+        val isDetailActive = vpnState.activeServer?.id == detail.server.id &&
+            (vpnState.status == VpnStatus.CONNECTED ||
+                vpnState.status == VpnStatus.CONNECTING ||
+                vpnState.status == VpnStatus.RECONNECTING ||
+                vpnState.status == VpnStatus.DISCONNECTING)
         ServerDetailSheet(
             item = detail,
             baseline = uiState.baselineMetrics,
             credentials = uiState.credentials,
+            isActiveOrConnecting = isDetailActive,
             onDismiss = { viewModel.dismissServerDetails() },
             onSelectProtocol = { proto -> viewModel.updateServerProtocol(detail.server.id, proto) },
             onEditConfig = {
