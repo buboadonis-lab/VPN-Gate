@@ -1,0 +1,167 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+      publish_release:
+        description: "Publish APK to GitHub Releases"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK Licenses & Tools
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          mkdir -p "${SDK_ROOT}/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "${SDK_ROOT}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n" > "${SDK_ROOT}/licenses/android-sdk-preview-license"
+          SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [[ -n "${SDKMANAGER}" ]]; then
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null 2>&1 || true
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platforms;android-37" "build-tools;36.0.0" 2>&1 | tee sdk.log || {
+              WARN_MSG=$(tail -n 30 sdk.log | tr '\n' ' ')
+              echo "::warning title=SdkManagerNotice::${WARN_MSG}"
+            }
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Determine release version & tag
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
+          fi
+          VERSION_NAME="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee gradle-test.log || {
+            COMP_ERRS=$(grep -E "^e: |FAILURE:|> " gradle-test.log | head -n 30 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            TAIL_ERRS=$(tail -n 30 gradle-test.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=GradleTestFailure::${COMP_ERRS} || ${TAIL_ERRS}"
+            exit 1
+          }
+
+      - name: Prepare release signing keystore and minification config
+        id: signing
+        run: |
+          KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore"
+          if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
+            echo "Found Base64-encoded keystore secret; signing with secret keystore and enabling R8 minification & obfuscation."
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_FILE}"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "keystore_password=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_OUTPUT"
+            echo "key_password=${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "enable_minify=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Base64 keystore secret configured; generating CI signing keystore and building optimized release APK."
+            keytool -genkeypair -v \
+              -keystore "${KEYSTORE_FILE}" \
+              -storetype PKCS12 \
+              -storepass "vpngate-ci-pass" \
+              -alias "vpngate" \
+              -keypass "vpngate-ci-pass" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=VPN Gate Android, OU=OpenSource, O=VPNGate, L=Tsukuba, C=JP"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "keystore_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
+            echo "key_alias=vpngate" >> "$GITHUB_OUTPUT"
+            echo "key_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
+            echo "enable_minify=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed Release and Debug APKs
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ steps.signing.outputs.keystore_password }}
+          ANDROID_KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
+          ANDROID_KEY_PASSWORD: ${{ steps.signing.outputs.key_password }}
+          ENABLE_MINIFY: ${{ steps.signing.outputs.enable_minify }}
+        run: |
+          set -o pipefail
+          gradle assembleRelease assembleDebug \
+            -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
+            -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
+            -PENABLE_MINIFY="${{ steps.signing.outputs.enable_minify }}" \
+            --no-daemon --console=plain 2>&1 | tee gradle-build.log || {
+              COMP_ERRS=$(grep -E "^e: |FAILURE:|> |ERROR:|R8" gradle-build.log | head -n 30 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+              TAIL_ERRS=$(tail -n 30 gradle-build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=GradleBuildFailure::${COMP_ERRS} || ${TAIL_ERRS}"
+              exit 1
+            }
+
+      - name: Stage release APK artifacts
+        run: |
+          mkdir -p dist
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "${RELEASE_APK}" "dist/VPNGate-${{ steps.meta.outputs.tag }}-release.apk"
+          cp "${DEBUG_APK}" "dist/VPNGate-${{ steps.meta.outputs.tag }}-debug.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpngate-apks-${{ steps.meta.outputs.tag }}
+          path: dist/*
+
+      - name: Publish APK to GitHub Releases
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/arena/'))) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "VPN Gate Android ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
