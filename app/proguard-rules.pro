@@ -1,0 +1,2 @@
+-keep class ai.bongotech.bongovpn.** { *; }
+-keep class de.blinkt.openvpn.** { *; }
