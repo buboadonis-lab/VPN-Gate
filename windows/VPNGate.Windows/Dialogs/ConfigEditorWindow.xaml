@@ -1,0 +1,77 @@
+<Window x:Class="VPNGate.Windows.Dialogs.ConfigEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VPN Configuration"
+        Width="500" Height="680"
+        Background="{StaticResource BgBrush}"
+        Foreground="{StaticResource TextBrush}"
+        WindowStartupLocation="CenterOwner">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+            <TextBlock x:Name="HeaderTitle" Text="Add VPN Configuration" FontSize="20" FontWeight="Bold" Margin="0,0,0,12"/>
+
+            <TextBlock Text="Protocol" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <DockPanel Margin="0,2,0,10">
+                <Button DockPanel.Dock="Right" Content="Import .ovpn" Style="{StaticResource OutlineButton}" Click="ImportOvpn_Click" Margin="8,0,0,0"/>
+                <ComboBox x:Name="ProtocolBox" Padding="8,6" SelectionChanged="ProtocolBox_SelectionChanged"/>
+            </DockPanel>
+
+            <TextBlock Text="Hostname / Display Name" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="HostBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Server IP" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBox x:Name="IpBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Port" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBox x:Name="PortBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Country / Region Label" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="CountryBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Username" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBox x:Name="UsernameBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Password" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBox x:Name="PasswordBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="IPsec PSK (for L2TP/IKEv2)" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="PskBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Custom DNS Override (optional, comma-separated)" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="DnsBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Custom SNI Override (optional)" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="SniBox" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Raw .ovpn Config (editable)" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+            <TextBox x:Name="RawOvpnBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="110" FontFamily="Consolas" FontSize="11" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="8,6" Margin="0,2,0,8"/>
+
+            <TextBlock x:Name="ErrorText" Foreground="{StaticResource RoseBrush}" FontSize="12" Margin="0,0,0,8"/>
+
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Save Config" Style="{StaticResource PrimaryButton}" Click="Save_Click" Margin="8,0,0,0"/>
+                <Button DockPanel.Dock="Right" Content="Cancel" Style="{StaticResource OutlineButton}" Click="Cancel_Click"/>
+            </DockPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

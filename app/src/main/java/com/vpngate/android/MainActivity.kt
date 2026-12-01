@@ -34,11 +34,12 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Refresh notification if VPN connected while waiting for notification permission
         val ui = viewModel.uiState.value
         vpnManager.setNotificationContext(
             fallbackServer = ui.lastConnectedServer ?: ui.allServers.firstOrNull(),
-            publicIpInfo = ui.publicIpInfo
+            publicIpInfo = ui.publicIpInfo,
+            fallbackProtocol = ui.lastConnectedProtocol,
+            wasActive = ui.lastConnectionWasActive
         )
     }
 
@@ -55,6 +56,13 @@ class MainActivity : AppCompatActivity() {
 
         wireNotificationControls()
         observeVpnAndUiState()
+
+        val initialUi = viewModel.uiState.value
+        vpnManager.syncConnectionStatus(
+            fallbackServer = initialUi.lastConnectedServer,
+            fallbackProtocol = initialUi.lastConnectedProtocol,
+            wasActive = initialUi.lastConnectionWasActive
+        )
 
         setContent {
             VPNGateTheme {
@@ -76,6 +84,18 @@ class MainActivity : AppCompatActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::vpnManager.isInitialized) {
+            val ui = viewModel.uiState.value
+            vpnManager.syncConnectionStatus(
+                fallbackServer = ui.lastConnectedServer,
+                fallbackProtocol = ui.lastConnectedProtocol,
+                wasActive = ui.lastConnectionWasActive
+            )
         }
     }
 
@@ -138,7 +158,9 @@ class MainActivity : AppCompatActivity() {
             viewModel.uiState.collect { ui ->
                 vpnManager.setNotificationContext(
                     fallbackServer = ui.lastConnectedServer ?: ui.allServers.firstOrNull(),
-                    publicIpInfo = ui.publicIpInfo
+                    publicIpInfo = ui.publicIpInfo,
+                    fallbackProtocol = ui.lastConnectedProtocol,
+                    wasActive = ui.lastConnectionWasActive
                 )
             }
         }

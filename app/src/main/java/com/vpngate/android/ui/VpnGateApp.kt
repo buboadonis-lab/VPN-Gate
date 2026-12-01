@@ -443,6 +443,7 @@ fun VpnGateApp(
             isBusy = uiState.stage == PipelineStage.MEASURING_BASELINE ||
                 uiState.stage == PipelineStage.BENCHMARKING_SERVERS,
             onDismiss = { showSettingsSheet = false },
+            onSelectDefaultProtocol = { proto -> viewModel.setDefaultProtocol(proto) },
             onOpenCredentials = { viewModel.openCredentialsDialog() },
             onOpenNetworkSettings = { viewModel.openNetworkSettingsDialog() },
             onRunSpeedTest = { viewModel.runManualBenchmark() }
@@ -492,6 +493,7 @@ fun VpnGateApp(
     if (uiState.showEditorDialog) {
         ConfigEditorDialog(
             existingServer = uiState.editorTargetServer,
+            defaultProtocol = uiState.networkSettings.defaultProtocol,
             onDismiss = { viewModel.dismissEditorDialog() },
             onSave = { server, isNew -> viewModel.saveManualOrEditedServer(server, isNew) }
         )

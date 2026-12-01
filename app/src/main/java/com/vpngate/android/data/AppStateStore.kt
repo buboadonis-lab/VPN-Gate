@@ -156,6 +156,7 @@ class AppStateStore(context: Context) {
             .putBoolean(KEY_USE_SNI_SPOOFING, settings.useSniSpoofing)
             .putString(KEY_SNI_HOSTNAME, settings.sniHostname)
             .putBoolean(KEY_PREFER_DIRECT_IP, settings.preferDirectIp)
+            .putString(KEY_DEFAULT_PROTOCOL, settings.defaultProtocol?.name ?: "")
             .apply()
     }
 
@@ -219,13 +220,18 @@ class AppStateStore(context: Context) {
     }
 
     private fun loadNetworkSettings(): NetworkSettings {
+        val defaultProtoName = prefs.getString(KEY_DEFAULT_PROTOCOL, "").orEmpty()
+        val defaultProto = defaultProtoName.takeIf { it.isNotBlank() }?.let {
+            runCatching { VpnProtocol.valueOf(it) }.getOrNull()
+        }
         return NetworkSettings(
             useCustomDns = prefs.getBoolean(KEY_USE_CUSTOM_DNS, false),
             primaryDns = prefs.getString(KEY_PRIMARY_DNS, "1.1.1.1") ?: "1.1.1.1",
             secondaryDns = prefs.getString(KEY_SECONDARY_DNS, "8.8.8.8") ?: "8.8.8.8",
             useSniSpoofing = prefs.getBoolean(KEY_USE_SNI_SPOOFING, false),
             sniHostname = prefs.getString(KEY_SNI_HOSTNAME, "www.cloudflare.com") ?: "www.cloudflare.com",
-            preferDirectIp = prefs.getBoolean(KEY_PREFER_DIRECT_IP, true)
+            preferDirectIp = prefs.getBoolean(KEY_PREFER_DIRECT_IP, true),
+            defaultProtocol = defaultProto
         )
     }
 
@@ -474,6 +480,7 @@ class AppStateStore(context: Context) {
         private const val KEY_USE_SNI_SPOOFING = "use_sni_spoofing"
         private const val KEY_SNI_HOSTNAME = "sni_hostname"
         private const val KEY_PREFER_DIRECT_IP = "prefer_direct_ip"
+        private const val KEY_DEFAULT_PROTOCOL = "default_protocol"
         private const val KEY_SORT_OPTION = "sort_option"
     }
 }

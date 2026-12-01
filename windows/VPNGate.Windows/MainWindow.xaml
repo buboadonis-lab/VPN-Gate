@@ -1,0 +1,268 @@
+<Window x:Class="VPNGate.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VPN Gate · Multi-Protocol Client"
+        Width="780" Height="900" MinWidth="560" MinHeight="640"
+        Background="{StaticResource BgBrush}"
+        Foreground="{StaticResource TextBrush}"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="16,12,16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header Bar -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
+                <TextBlock Text="🛡️" FontSize="20" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                <TextBlock Text="VPN Gate" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <Button Content="+ Add Config" Style="{StaticResource OutlineButton}" Click="AddConfig_Click" Margin="0,0,8,0"/>
+                <Button Content="⚙ Settings" Style="{StaticResource OutlineButton}" Click="Settings_Click"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 2-Action Strip: Update List vs Test Speeds -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" Style="{StaticResource PrimaryButton}" Click="UpdateList_Click" Padding="14,10">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="Update List" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Download servers" FontSize="11" Opacity="0.85" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+
+            <Button Grid.Column="2" Style="{StaticResource OutlineButton}" Click="TestSpeeds_Click" Padding="14,10">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="Test Speeds" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                    <TextBlock Text="{Binding BaselineButtonSubtitle}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Busy / Error Banner -->
+        <Border Grid.Row="2" Visibility="{Binding BusyBannerVisibility}" Background="{StaticResource SurfaceAltBrush}" CornerRadius="12" Padding="12" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="{Binding StatusMessage}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding ErrorBanner}" Foreground="{StaticResource RoseBrush}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Unified Hero Card: VPN Status + Traffic + Public IP -->
+        <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" CornerRadius="16" Padding="14" Margin="0,0,0,10">
+            <StackPanel>
+                <DockPanel>
+                    <Border DockPanel.Dock="Right" Background="#1E293B" CornerRadius="8" Padding="8,4" VerticalAlignment="Top">
+                        <TextBlock Text="{Binding HeroStatusBadge}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}"/>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock Text="{Binding HeroTitle}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding HeroSubtitle}" FontSize="12" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Live Traffic & Disconnect Controls -->
+                <StackPanel Visibility="{Binding ActiveControlsVisibility}" Margin="0,10,0,0">
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Download" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                            <TextBlock Text="{Binding DownloadSpeedText}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Upload" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                            <TextBlock Text="{Binding UploadSpeedText}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Total" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                            <TextBlock Text="{Binding TotalTrafficText}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="{Binding TunnelComparisonText}" Visibility="{Binding TunnelComparisonVisibility}" Foreground="{StaticResource EmeraldBrush}" FontSize="12" Margin="0,0,0,8"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Test Tunnel" Visibility="{Binding TestTunnelVisibility}" Style="{StaticResource OutlineButton}" Click="TestTunnel_Click"/>
+                        <Button Grid.Column="2" Content="Disconnect" Style="{StaticResource DangerButton}" Click="Disconnect_Click"/>
+                    </Grid>
+                </StackPanel>
+
+                <Button Content="{Binding ConnectLastButtonText}" Visibility="{Binding ConnectLastVisibility}" Style="{StaticResource PrimaryButton}" Click="ConnectLast_Click" Margin="0,10,0,0"/>
+
+                <Border Height="1" Background="#1E293B" Margin="0,10,0,8"/>
+
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="↻" Style="{StaticResource OutlineButton}" Padding="8,3" Click="RefreshIp_Click" ToolTip="Refresh Public IP"/>
+                    <TextBlock Text="{Binding PublicIpLine}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource PrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Recent Connected (Last 5) -->
+        <Expander Grid.Row="4" Visibility="{Binding RecentSectionVisibility}" Header="Recent Connected (Last 5)" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" Padding="10,4" Margin="0,0,0,10">
+            <ItemsControl ItemsSource="{Binding RecentItems}" Margin="0,6,0,4">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="0,4">
+                            <Button DockPanel.Dock="Right" Content="Connect" Style="{StaticResource OutlineButton}" Padding="10,4" Click="ConnectRecent_Click" Tag="{Binding Entry}"/>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"/>
+                                <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Expander>
+
+        <!-- Search & Filters -->
+        <StackPanel Grid.Row="5" Margin="0,0,0,8">
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="140"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="150"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#334155" Padding="10,7" ToolTip="Search country, host, or IP..."/>
+                <ComboBox Grid.Column="2" ItemsSource="{Binding ProtocolFilterChoices}" SelectedItem="{Binding ProtocolFilter}" Padding="8,6"/>
+                <ComboBox Grid.Column="4" ItemsSource="{Binding CountryChoices}" SelectedItem="{Binding SelectedCountry}" Padding="8,6"/>
+                <ComboBox Grid.Column="6" ItemsSource="{Binding SortChoices}" SelectedItem="{Binding SelectedSort}" Padding="8,6"/>
+            </Grid>
+            <DockPanel>
+                <CheckBox DockPanel.Dock="Right" Content="Reachable only" IsChecked="{Binding ReachableOnly}" Foreground="{StaticResource MutedTextBrush}"/>
+                <TextBlock Text="{Binding ServerCountSummary}" FontSize="12" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"/>
+            </DockPanel>
+        </StackPanel>
+
+        <!-- Server Cards List -->
+        <ListBox Grid.Row="6" ItemsSource="{Binding DisplayedServers}" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Margin" Value="0,0,0,10"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Background="{StaticResource SurfaceBrush}" CornerRadius="14" Padding="14" MouseLeftButtonUp="ServerCard_Click" Tag="{Binding}">
+                        <StackPanel>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <Border Visibility="{Binding CustomBadgeVisibility}" Background="#33FBBF24" CornerRadius="6" Padding="6,2" Margin="0,0,6,0">
+                                        <TextBlock Text="{Binding CustomBadge}" Foreground="{StaticResource AmberBrush}" FontSize="11" FontWeight="SemiBold"/>
+                                    </Border>
+                                    <Border Visibility="{Binding ScoreBadgeVisibility}" Background="#2238BDF8" CornerRadius="6" Padding="7,3" Margin="0,0,6,0">
+                                        <TextBlock Text="{Binding ScoreBadge}" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="Bold"/>
+                                    </Border>
+                                    <Button Content="✎" Style="{StaticResource OutlineButton}" Padding="8,3" Click="EditServer_Click" Tag="{Binding Server}" ToolTip="Edit config"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Rank, StringFormat='#{0}'}" FontSize="11" FontWeight="Bold"/>
+                                    </Border>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TitleLine}" FontSize="15" FontWeight="Bold"/>
+                                        <TextBlock Text="{Binding SubtitleLine}" FontSize="12" Foreground="{StaticResource MutedTextBrush}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- Multi-protocol chips -->
+                            <ItemsControl ItemsSource="{Binding ProtocolChips}" Margin="0,8,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Content="{Binding Label}" Click="ProtocolChip_Click" Tag="{Binding}" Margin="0,0,6,4" Padding="8,3" FontSize="11" Cursor="Hand">
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Background" Value="{StaticResource SurfaceAltBrush}"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}"/>
+                                                    <Setter Property="BorderThickness" Value="0"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
+                                                            <Setter Property="Foreground" Value="#082F49"/>
+                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Metrics row -->
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Active Sessions" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                                    <TextBlock Text="{Binding SessionsText}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Line Speed" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                                    <TextBlock Text="{Binding LineSpeedText}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Gate Ping" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                                    <TextBlock Text="{Binding GatePingText}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="3">
+                                    <TextBlock Text="Quality" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                                    <TextBlock Text="{Binding QualityText}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Visibility="{Binding BenchmarkSummaryVisibility}" Background="{StaticResource SurfaceAltBrush}" CornerRadius="8" Padding="8,5" Margin="0,0,0,8">
+                                <TextBlock Text="{Binding BenchmarkSummary}" FontSize="11"/>
+                            </Border>
+
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{Binding ConnectButtonText}" Style="{StaticResource PrimaryButton}" Click="ConnectServer_Click" Tag="{Binding Server}"/>
+                                <TextBlock Text="{Binding UptimeText}" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedTextBrush}"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</Window>

@@ -1,6 +1,7 @@
 package com.vpngate.android.vpn
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,18 +11,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.vpngate.android.MainActivity
 import com.vpngate.android.R
 import com.vpngate.android.model.PublicIpInfo
 import com.vpngate.android.model.VpnServer
+import com.vpngate.android.ui.components.FormatUtils
 
 class VpnNotificationManager(private val context: Context) {
 
     companion object {
-        private const val CHANNEL_ID = "vpngate_control_v2"
-        private const val NOTIFICATION_ID = 4101
+        const val CHANNEL_ID = "vpngate_connected_v3"
+        const val NOTIFICATION_ID = 4102
+        private const val LEGACY_NOTIFICATION_ID = 4101
     }
+
+    private val systemManager = context.getSystemService(NotificationManager::class.java)
 
     init {
         ensureChannel()
@@ -29,60 +33,44 @@ class VpnNotificationManager(private val context: Context) {
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "VPN Gate Connection Status",
-                NotificationManager.IMPORTANCE_DEFAULT
+                "Active VPN Connection",
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows active VPN connection status with manual Connect/Disconnect actions"
+                description = "Displays active VPN location, IP, data usage, and Disconnect control"
                 setShowBadge(false)
             }
-            manager.createNotificationChannel(channel)
+            systemManager.createNotificationChannel(channel)
         }
     }
 
-    fun updateNotification(
-        snapshot: VpnConnectionSnapshot,
-        fallbackServer: VpnServer?,
+    fun buildConnectedNotification(
+        server: VpnServer,
         publicIpInfo: PublicIpInfo?,
-        hasConnectedInSession: Boolean
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        traffic: VpnTrafficStats
+    ): Notification {
+        val detectedLocation = (
+            publicIpInfo?.country?.takeIf { it.isNotBlank() }
+                ?: server.countryLong.takeIf { it.isNotBlank() }
+                ?: "VPN"
+            ).trim().uppercase()
 
-        // Do not clutter the notification shade before a connection succeeds (unless actively reconnecting)
-        val shouldDisplay = when (snapshot.status) {
-            VpnStatus.CONNECTED,
-            VpnStatus.RECONNECTING -> true
-            VpnStatus.DISCONNECTED -> hasConnectedInSession
-            VpnStatus.CONNECTING,
-            VpnStatus.DISCONNECTING,
-            VpnStatus.ERROR -> hasConnectedInSession
-        }
+        val actualIp = publicIpInfo?.ipAddress?.takeIf { it.isNotBlank() }
+            ?: server.ip.ifBlank { server.hostName }
 
-        if (!shouldDisplay) {
-            runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
-            return
-        }
+        val rxData = FormatUtils.formatBytes(traffic.downloadBytes)
+        val txData = FormatUtils.formatBytes(traffic.uploadBytes)
+        val rxSpeed = FormatUtils.formatBytesPerSec(traffic.downloadSpeedBps)
+        val txSpeed = FormatUtils.formatBytesPerSec(traffic.uploadSpeedBps)
 
-        val targetServer = snapshot.activeServer ?: fallbackServer ?: return
-        val protocol = snapshot.activeProtocol ?: targetServer.selectedProtocol
+        val title = "VPN Connected - $detectedLocation"
+        val body = "IP: $actualIp\n↓ $rxData ($rxSpeed)  ·  ↑ $txData ($txSpeed)"
 
         val openAppIntent = PendingIntent.getActivity(
             context,
             200,
             Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val connectPending = PendingIntent.getBroadcast(
-            context,
-            201,
-            Intent(context, VpnControlReceiver::class.java).setAction(VpnControlReceiver.ACTION_CONNECT),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -93,52 +81,78 @@ class VpnNotificationManager(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = when (snapshot.status) {
-            VpnStatus.CONNECTED -> "VPN Connected · ${targetServer.countryLong}"
-            VpnStatus.RECONNECTING -> "Reconnecting VPN (Attempt #${snapshot.reconnectAttempt})"
-            VpnStatus.CONNECTING -> "Connecting · ${protocol.shortLabel}"
-            VpnStatus.DISCONNECTING -> "Disconnecting..."
-            VpnStatus.ERROR -> "VPN Connection Error"
-            VpnStatus.DISCONNECTED -> "VPN Disconnected · ${targetServer.countryLong}"
-        }
-
-        val text = when (snapshot.status) {
-            VpnStatus.CONNECTED -> {
-                val ipLine = if (publicIpInfo != null && publicIpInfo.hasData) {
-                    " · Exit IP ${publicIpInfo.ipAddress} (${publicIpInfo.locationSummary})"
-                } else {
-                    " · ${targetServer.ip}"
-                }
-                "${protocol.label} · ${targetServer.hostName}$ipLine"
-            }
-            VpnStatus.RECONNECTING -> snapshot.statusDetail
-            VpnStatus.ERROR -> snapshot.errorMessage ?: snapshot.statusDetail
-            VpnStatus.DISCONNECTED -> "Tap Connect to reconnect ${targetServer.hostName} (${protocol.shortLabel})"
-            else -> snapshot.statusDetail
-        }
-
-        val isOngoing = snapshot.status == VpnStatus.CONNECTED ||
-            snapshot.status == VpnStatus.RECONNECTING ||
-            snapshot.status == VpnStatus.CONNECTING
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vpn_shield)
             .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentText("IP: $actualIp · ↓ $rxData · ↑ $txData")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openAppIntent)
-            .setOngoing(isOngoing)
+            .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
+            .addAction(0, "Disconnect", disconnectPending)
+            .build()
+    }
 
-        if (isOngoing) {
-            builder.addAction(0, "Disconnect", disconnectPending)
-        } else {
-            builder.addAction(0, "Connect", connectPending)
+    fun updateNotification(
+        snapshot: VpnConnectionSnapshot,
+        fallbackServer: VpnServer?,
+        publicIpInfo: PublicIpInfo?
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
         }
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
+        // Display notification ONLY when connected to a configuration
+        if (snapshot.status != VpnStatus.CONNECTED) {
+            cancelAllNotifications()
+            return
+        }
+
+        val targetServer = snapshot.activeServer ?: fallbackServer ?: return
+        val notification = buildConnectedNotification(
+            server = targetServer,
+            publicIpInfo = publicIpInfo,
+            traffic = snapshot.traffic
+        )
+
+        val active = runCatching { systemManager.activeNotifications.toList() }.getOrDefault(emptyList())
+        // Prefer replacing an existing foreground notification (e.g. from BongoVpn OpenVPNService or SstpVpnService)
+        // so strictly ONE notification is ever displayed.
+        val existingForeground = active.firstOrNull { sbn ->
+            (sbn.notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+        } ?: active.firstOrNull()
+
+        if (existingForeground != null) {
+            // Cancel any extra non-foreground duplicates so only 1 notification remains
+            active.forEach { sbn ->
+                if (sbn.id != existingForeground.id || sbn.tag != existingForeground.tag) {
+                    runCatching { systemManager.cancel(sbn.tag, sbn.id) }
+                }
+            }
+            runCatching {
+                systemManager.notify(existingForeground.tag, existingForeground.id, notification)
+            }
+        } else {
+            runCatching {
+                systemManager.notify(NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
+    fun cancelAllNotifications() {
+        runCatching { systemManager.cancel(NOTIFICATION_ID) }
+        runCatching { systemManager.cancel(LEGACY_NOTIFICATION_ID) }
+        val active = runCatching { systemManager.activeNotifications.toList() }.getOrDefault(emptyList())
+        active.forEach { sbn ->
+            if ((sbn.notification.flags and Notification.FLAG_FOREGROUND_SERVICE) == 0 ||
+                sbn.id == NOTIFICATION_ID ||
+                sbn.id == LEGACY_NOTIFICATION_ID
+            ) {
+                runCatching { systemManager.cancel(sbn.tag, sbn.id) }
+            }
         }
     }
 }

@@ -40,6 +40,7 @@ import java.util.UUID
 @Composable
 fun ConfigEditorDialog(
     existingServer: VpnServer?,
+    defaultProtocol: VpnProtocol? = null,
     onDismiss: () -> Unit,
     onSave: (server: VpnServer, isNew: Boolean) -> Unit
 ) {
@@ -52,7 +53,9 @@ fun ConfigEditorDialog(
     var countryCode by remember { mutableStateOf(existingServer?.countryShort ?: "UN") }
     var protocol by remember {
         mutableStateOf(
-            existingServer?.selectedProtocol?.takeIf { it != VpnProtocol.UNKNOWN } ?: VpnProtocol.MS_SSTP
+            existingServer?.selectedProtocol?.takeIf { it != VpnProtocol.UNKNOWN }
+                ?: defaultProtocol?.takeIf { it != VpnProtocol.UNKNOWN }
+                ?: VpnProtocol.MS_SSTP
         )
     }
     var portText by remember {

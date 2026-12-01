@@ -2,6 +2,8 @@ package com.vpngate.android.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -26,8 +29,9 @@ import androidx.compose.ui.unit.dp
 import com.vpngate.android.model.BaselineConnectionMetrics
 import com.vpngate.android.model.NetworkSettings
 import com.vpngate.android.model.VpnCredentials
+import com.vpngate.android.model.VpnProtocol
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheet(
     credentials: VpnCredentials,
@@ -35,10 +39,21 @@ fun SettingsSheet(
     baseline: BaselineConnectionMetrics?,
     isBusy: Boolean,
     onDismiss: () -> Unit,
+    onSelectDefaultProtocol: (VpnProtocol?) -> Unit,
     onOpenCredentials: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onRunSpeedTest: () -> Unit
 ) {
+    val protocolChoices: List<Pair<VpnProtocol?, String>> = listOf(
+        null to "Auto (Best)",
+        VpnProtocol.TCP to VpnProtocol.TCP.shortLabel,
+        VpnProtocol.UDP to VpnProtocol.UDP.shortLabel,
+        VpnProtocol.MS_SSTP to VpnProtocol.MS_SSTP.shortLabel,
+        VpnProtocol.SSL_VPN to VpnProtocol.SSL_VPN.shortLabel,
+        VpnProtocol.L2TP_IPSEC to VpnProtocol.L2TP_IPSEC.shortLabel,
+        VpnProtocol.IKEV2_IPSEC to VpnProtocol.IKEV2_IPSEC.shortLabel
+    )
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -54,7 +69,40 @@ fun SettingsSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Auth Credentials
+            // 1. Default Protocol Preference
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Default Protocol",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Applied automatically to compatible servers and new manual configs",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        protocolChoices.forEach { (proto, label) ->
+                            FilterChip(
+                                selected = networkSettings.defaultProtocol == proto,
+                                onClick = { onSelectDefaultProtocol(proto) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Auth Credentials
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -91,7 +139,7 @@ fun SettingsSheet(
                 }
             }
 
-            // 2. DNS, SNI & Direct IP
+            // 3. DNS, SNI & Direct IP
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -134,14 +182,14 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 3. Baseline Internet Quality
+            // 4. Baseline Internet Quality
             BaselineQualityCard(
                 baseline = baseline,
                 isBusy = isBusy,
                 onRerunBenchmark = onRunSpeedTest
             )
 
-            // 4. Protocol Guide (explains OpenVPN vs MS-SSTP / SSL-VPN / L2TP / IKEv2)
+            // 5. Protocol Guide
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
