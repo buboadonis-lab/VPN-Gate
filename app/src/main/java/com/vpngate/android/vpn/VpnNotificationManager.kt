@@ -14,13 +14,12 @@ import androidx.core.app.NotificationManagerCompat
 import com.vpngate.android.MainActivity
 import com.vpngate.android.R
 import com.vpngate.android.model.PublicIpInfo
-import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.model.VpnServer
 
 class VpnNotificationManager(private val context: Context) {
 
     companion object {
-        private const val CHANNEL_ID = "vpngate_control_channel"
+        private const val CHANNEL_ID = "vpngate_control_v2"
         private const val NOTIFICATION_ID = 4101
     }
 
@@ -33,10 +32,11 @@ class VpnNotificationManager(private val context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "VPN Gate Control",
-                NotificationManager.IMPORTANCE_LOW
+                "VPN Gate Connection Status",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Manual Connect & Disconnect controls for VPN Gate"
+                description = "Shows active VPN connection status with manual Connect/Disconnect actions"
+                setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
         }
@@ -45,11 +45,27 @@ class VpnNotificationManager(private val context: Context) {
     fun updateNotification(
         snapshot: VpnConnectionSnapshot,
         fallbackServer: VpnServer?,
-        publicIpInfo: PublicIpInfo?
+        publicIpInfo: PublicIpInfo?,
+        hasConnectedInSession: Boolean
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            return
+        }
+
+        // Do not clutter the notification shade before a connection succeeds (unless actively reconnecting)
+        val shouldDisplay = when (snapshot.status) {
+            VpnStatus.CONNECTED,
+            VpnStatus.RECONNECTING -> true
+            VpnStatus.DISCONNECTED -> hasConnectedInSession
+            VpnStatus.CONNECTING,
+            VpnStatus.DISCONNECTING,
+            VpnStatus.ERROR -> hasConnectedInSession
+        }
+
+        if (!shouldDisplay) {
+            runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
             return
         }
 
@@ -78,33 +94,32 @@ class VpnNotificationManager(private val context: Context) {
         )
 
         val title = when (snapshot.status) {
-            VpnStatus.CONNECTED -> "VPN Gate Connected · ${targetServer.countryLong}"
-            VpnStatus.CONNECTING -> "VPN Gate Connecting · ${protocol.shortLabel}"
-            VpnStatus.RECONNECTING -> "VPN Gate Reconnecting (#${snapshot.reconnectAttempt})"
-            VpnStatus.DISCONNECTING -> "VPN Gate Disconnecting..."
-            VpnStatus.ERROR -> "VPN Gate Error · ${targetServer.countryShort}"
-            VpnStatus.DISCONNECTED -> "VPN Gate Ready · ${targetServer.countryLong}"
+            VpnStatus.CONNECTED -> "VPN Connected · ${targetServer.countryLong}"
+            VpnStatus.RECONNECTING -> "Reconnecting VPN (Attempt #${snapshot.reconnectAttempt})"
+            VpnStatus.CONNECTING -> "Connecting · ${protocol.shortLabel}"
+            VpnStatus.DISCONNECTING -> "Disconnecting..."
+            VpnStatus.ERROR -> "VPN Connection Error"
+            VpnStatus.DISCONNECTED -> "VPN Disconnected · ${targetServer.countryLong}"
         }
 
         val text = when (snapshot.status) {
             VpnStatus.CONNECTED -> {
                 val ipLine = if (publicIpInfo != null && publicIpInfo.hasData) {
-                    " · Public IP ${publicIpInfo.ipAddress} (${publicIpInfo.locationSummary})"
+                    " · Exit IP ${publicIpInfo.ipAddress} (${publicIpInfo.locationSummary})"
                 } else {
-                    " (${targetServer.ip})"
+                    " · ${targetServer.ip}"
                 }
                 "${protocol.label} · ${targetServer.hostName}$ipLine"
             }
             VpnStatus.RECONNECTING -> snapshot.statusDetail
             VpnStatus.ERROR -> snapshot.errorMessage ?: snapshot.statusDetail
-            VpnStatus.DISCONNECTED -> "Tap Connect for ${targetServer.hostName} (${protocol.shortLabel})"
+            VpnStatus.DISCONNECTED -> "Tap Connect to reconnect ${targetServer.hostName} (${protocol.shortLabel})"
             else -> snapshot.statusDetail
         }
 
-        val isActiveOrRetrying = snapshot.status == VpnStatus.CONNECTED ||
-            snapshot.status == VpnStatus.CONNECTING ||
+        val isOngoing = snapshot.status == VpnStatus.CONNECTED ||
             snapshot.status == VpnStatus.RECONNECTING ||
-            snapshot.status == VpnStatus.DISCONNECTING
+            snapshot.status == VpnStatus.CONNECTING
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vpn_shield)
@@ -112,10 +127,11 @@ class VpnNotificationManager(private val context: Context) {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openAppIntent)
-            .setOngoing(isActiveOrRetrying)
+            .setOngoing(isOngoing)
+            .setSilent(true)
             .setOnlyAlertOnce(true)
 
-        if (isActiveOrRetrying) {
+        if (isOngoing) {
             builder.addAction(0, "Disconnect", disconnectPending)
         } else {
             builder.addAction(0, "Connect", connectPending)

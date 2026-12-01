@@ -26,6 +26,7 @@ import com.vpngate.android.sstp.SstpRuntimeBus
 import com.vpngate.android.sstp.service.ACTION_SSTP_CONNECT
 import com.vpngate.android.sstp.service.ACTION_SSTP_DISCONNECT
 import com.vpngate.android.sstp.service.SstpVpnService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,11 +57,30 @@ class VpnManager(
     @Volatile
     private var shouldAutoReconnect: Boolean = false
 
+    @Volatile
+    private var bongoVpnStarted: Boolean = false
+
+    @Volatile
+    private var hasConnectedInSession: Boolean = false
+
     private var currentAuthAttemptIndex: Int = 0
     private var reconnectAttempt: Int = 0
     private var reconnectJob: Job? = null
     private var connectJob: Job? = null
     private var pendingSstpStartAfterPermission: SstpProfileConfig? = null
+    private var pendingOpenVpnStartAfterPermission: Boolean = false
+
+    private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
+        _state.update {
+            it.copy(
+                status = VpnStatus.ERROR,
+                statusDetail = "Connection error",
+                errorMessage = throwable.message ?: throwable.javaClass.simpleName,
+                traffic = VpnTrafficStats()
+            )
+        }
+        refreshNotification()
+    }
 
     init {
         setupBongoListener()
@@ -74,6 +94,7 @@ class VpnManager(
                 if (!activeProto.isOpenVpn) return
                 reconnectAttempt = 0
                 currentAuthAttemptIndex = 0
+                hasConnectedInSession = true
                 _state.update { current ->
                     current.copy(
                         status = VpnStatus.CONNECTED,
@@ -89,6 +110,7 @@ class VpnManager(
             override fun onVpnStopped() {
                 val activeProto = _state.value.activeProtocol ?: VpnProtocol.TCP
                 if (!activeProto.isOpenVpn) return
+                bongoVpnStarted = false
 
                 if (!manualDisconnectRequested && shouldAutoReconnect && _state.value.activeServer != null) {
                     scheduleAutoReconnect("Connection dropped unexpectedly")
@@ -113,7 +135,7 @@ class VpnManager(
                     val nextStatus = when {
                         current.status == VpnStatus.DISCONNECTING -> VpnStatus.DISCONNECTING
                         current.status == VpnStatus.RECONNECTING -> VpnStatus.RECONNECTING
-                        bongoVpn.isConnected() -> VpnStatus.CONNECTED
+                        runCatching { bongoVpn.isConnected() }.getOrDefault(false) -> VpnStatus.CONNECTED
                         else -> current.status
                     }
                     current.copy(
@@ -126,6 +148,7 @@ class VpnManager(
             override fun onError(errorMessage: String) {
                 val activeProto = _state.value.activeProtocol ?: VpnProtocol.TCP
                 if (!activeProto.isOpenVpn) return
+                bongoVpnStarted = false
                 handleProtocolError(errorMessage)
             }
 
@@ -171,6 +194,7 @@ class VpnManager(
                     SstpEngineState.CONNECTED -> {
                         reconnectAttempt = 0
                         currentAuthAttemptIndex = 0
+                        hasConnectedInSession = true
                         _state.update {
                             it.copy(
                                 status = VpnStatus.CONNECTED,
@@ -235,14 +259,6 @@ class VpnManager(
         }
     }
 
-    fun requestNotificationPermissionIfNeeded() {
-        runCatching {
-            if (!bongoVpn.hasNotificationPermission()) {
-                bongoVpn.requestNotificationPermission()
-            }
-        }
-    }
-
     fun setNotificationContext(
         fallbackServer: VpnServer?,
         publicIpInfo: PublicIpInfo?
@@ -254,23 +270,39 @@ class VpnManager(
 
     fun onVpnPermissionResult(granted: Boolean) {
         val pendingSstp = pendingSstpStartAfterPermission
+        val pendingOvpn = pendingOpenVpnStartAfterPermission
         pendingSstpStartAfterPermission = null
+        pendingOpenVpnStartAfterPermission = false
+
         if (pendingSstp != null) {
             if (granted) {
                 launchSstpService(pendingSstp)
             } else {
-                shouldAutoReconnect = false
-                _state.update {
-                    it.copy(
-                        status = VpnStatus.ERROR,
-                        statusDetail = "VPN permission denied",
-                        errorMessage = "Android VPN permission was denied.",
-                        autoReconnectArmed = false
-                    )
-                }
-                refreshNotification()
+                markPermissionDenied()
+            }
+            return
+        }
+
+        if (pendingOvpn) {
+            if (granted) {
+                startBongoVpnSafe()
+            } else {
+                markPermissionDenied()
             }
         }
+    }
+
+    private fun markPermissionDenied() {
+        shouldAutoReconnect = false
+        _state.update {
+            it.copy(
+                status = VpnStatus.ERROR,
+                statusDetail = "VPN permission denied",
+                errorMessage = "Android VPN permission was denied.",
+                autoReconnectArmed = false
+            )
+        }
+        refreshNotification()
     }
 
     fun connect(
@@ -281,6 +313,8 @@ class VpnManager(
     ) {
         reconnectJob?.cancel()
         connectJob?.cancel()
+        pendingSstpStartAfterPermission = null
+        pendingOpenVpnStartAfterPermission = false
         manualDisconnectRequested = false
         shouldAutoReconnect = true
         reconnectAttempt = 0
@@ -289,9 +323,9 @@ class VpnManager(
         lastNetworkSettings = networkSettings
         fallbackNotificationServer = server
 
-        stopAllEnginesQuietly()
+        stopRunningEnginesQuietly()
 
-        connectJob = activity.lifecycleScope.launch {
+        connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
             performConnect(
                 server = server,
                 protocol = protocol,
@@ -331,7 +365,6 @@ class VpnManager(
         when {
             protocol.isOpenVpn -> {
                 var ovpnInfo = server.ovpnConfig
-                // If crawled from HTML without inline .ovpn or switching TCP/UDP, fetch on demand when available
                 if ((ovpnInfo.rawConfig.isBlank() || (ovpnInfo.protocol != protocol && server.openVpnDownloadPageUrl != null)) &&
                     server.openVpnDownloadPageUrl != null
                 ) {
@@ -371,11 +404,13 @@ class VpnManager(
                         .showSpeed(true)
                         .targetActivity(MainActivity::class.java)
 
-                    if (bongoVpn.hasVpnPermission()) {
-                        bongoVpn.startVpn()
+                    val prepareIntent = VpnService.prepare(activity)
+                    if (prepareIntent == null) {
+                        startBongoVpnSafe()
                     } else {
+                        pendingOpenVpnStartAfterPermission = true
                         _state.update { it.copy(statusDetail = "Waiting for Android VPN permission...") }
-                        bongoVpn.requestVpnPermission()
+                        vpnPermissionLauncher.launch(prepareIntent)
                     }
                 }.onFailure { throwable ->
                     handleProtocolError(throwable.message ?: "Failed to initialize OpenVPN")
@@ -415,7 +450,6 @@ class VpnManager(
             }
 
             protocol == VpnProtocol.L2TP_IPSEC -> {
-                // Android 12+ removed OS built-in L2TP/IPsec. If server supports MS-SSTP or OpenVPN, guide or fallback cleanly.
                 if (server.sstpHostname != null || server.sslVpnPort != null) {
                     _state.update {
                         it.copy(
@@ -435,8 +469,8 @@ class VpnManager(
                     _state.update {
                         it.copy(
                             status = VpnStatus.ERROR,
-                            statusDetail = "L2TP/IPsec requires OS VPN Settings",
-                            errorMessage = "Android 12+ removed built-in L2TP/IPsec APIs. Configure in System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or select MS-SSTP / OpenVPN.",
+                            statusDetail = "L2TP/IPsec requires System VPN Settings",
+                            errorMessage = "Android 12+ removed built-in L2TP/IPsec APIs. Use System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or choose MS-SSTP / OpenVPN.",
                             autoReconnectArmed = false
                         )
                     }
@@ -449,6 +483,16 @@ class VpnManager(
         }
     }
 
+    private fun startBongoVpnSafe() {
+        runCatching {
+            bongoVpnStarted = true
+            bongoVpn.startVpn()
+        }.onFailure { throwable ->
+            bongoVpnStarted = false
+            handleProtocolError(throwable.message ?: "Failed to start OpenVPN")
+        }
+    }
+
     private fun connectIkev2(server: VpnServer, username: String, password: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             shouldAutoReconnect = false
@@ -456,7 +500,7 @@ class VpnManager(
                 it.copy(
                     status = VpnStatus.ERROR,
                     statusDetail = "IKEv2/IPsec requires Android 11+",
-                    errorMessage = "Built-in IKEv2/IPsec API requires Android 11 (API 30) or higher. Use MS-SSTP or OpenVPN on this device.",
+                    errorMessage = "Built-in IKEv2/IPsec API requires Android 11 (API 30)+. Use MS-SSTP or OpenVPN on this device.",
                     autoReconnectArmed = false
                 )
             }
@@ -476,29 +520,35 @@ class VpnManager(
             val consentIntent = vpnManager.provisionVpnProfile(profile)
             if (consentIntent != null) {
                 vpnPermissionLauncher.launch(consentIntent)
+            } else {
+                vpnManager.startProvisionedVpnProfile()
+                hasConnectedInSession = true
+                _state.update {
+                    it.copy(
+                        status = VpnStatus.CONNECTED,
+                        statusDetail = "IKEv2/IPsec profile started",
+                        errorMessage = null,
+                        reconnectAttempt = 0
+                    )
+                }
+                refreshNotification()
             }
-            vpnManager.startProvisionedVpnProfile()
-            _state.update {
-                it.copy(
-                    status = VpnStatus.CONNECTED,
-                    statusDetail = "IKEv2/IPsec profile started",
-                    errorMessage = null,
-                    reconnectAttempt = 0
-                )
-            }
-            refreshNotification()
         }.onFailure { err ->
             handleProtocolError(err.message ?: "IKEv2/IPsec error")
         }
     }
 
     private fun launchSstpService(config: SstpProfileConfig) {
-        SstpRuntimeBus.pendingConfig = config
-        val intent = Intent(activity, SstpVpnService::class.java).setAction(ACTION_SSTP_CONNECT)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            activity.startForegroundService(intent)
-        } else {
-            activity.startService(intent)
+        runCatching {
+            SstpRuntimeBus.pendingConfig = config
+            val intent = Intent(activity, SstpVpnService::class.java).setAction(ACTION_SSTP_CONNECT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent)
+            } else {
+                activity.startService(intent)
+            }
+        }.onFailure { err ->
+            handleProtocolError(err.message ?: "Failed to launch MS-SSTP service")
         }
     }
 
@@ -510,10 +560,9 @@ class VpnManager(
         if (isAuthFailure && server != null && !manualDisconnectRequested) {
             when (currentAuthAttemptIndex) {
                 0 -> {
-                    // Retry #1 for Auth Failed: force site default "vpn"/"vpn" & original auth directive toggle
                     currentAuthAttemptIndex = 1
                     connectJob?.cancel()
-                    connectJob = activity.lifecycleScope.launch {
+                    connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
                         _state.update {
                             it.copy(
                                 status = VpnStatus.CONNECTING,
@@ -532,11 +581,10 @@ class VpnManager(
                     return
                 }
                 1 -> {
-                    // Retry #2 for Auth Failed: if OpenVPN server also supports MS-SSTP, try MS-SSTP or standard auth-user-pass with vpn/vpn
                     currentAuthAttemptIndex = 2
                     if (protocol.isOpenVpn && server.sstpHostname != null) {
                         connectJob?.cancel()
-                        connectJob = activity.lifecycleScope.launch {
+                        connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
                             _state.update {
                                 it.copy(
                                     status = VpnStatus.CONNECTING,
@@ -581,7 +629,7 @@ class VpnManager(
         val server = _state.value.activeServer ?: return
         val protocol = _state.value.activeProtocol ?: return
         connectJob?.cancel()
-        connectJob = activity.lifecycleScope.launch {
+        connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
             _state.update {
                 it.copy(
                     status = VpnStatus.CONNECTING,
@@ -609,7 +657,7 @@ class VpnManager(
         _state.update {
             it.copy(
                 status = VpnStatus.RECONNECTING,
-                statusDetail = "$reason — auto-reconnecting in ${delaySeconds}s (attempt #$reconnectAttempt)...",
+                statusDetail = "$reason — reconnecting in ${delaySeconds}s (#$reconnectAttempt)...",
                 errorMessage = reason,
                 reconnectAttempt = reconnectAttempt,
                 autoReconnectArmed = true,
@@ -618,7 +666,7 @@ class VpnManager(
         }
         refreshNotification()
 
-        reconnectJob = activity.lifecycleScope.launch {
+        reconnectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
             delay(delaySeconds * 1000L)
             if (manualDisconnectRequested || !shouldAutoReconnect) return@launch
             currentAuthAttemptIndex = 0
@@ -633,10 +681,11 @@ class VpnManager(
     }
 
     fun disconnect() {
-        // Only manual disconnect stops auto-reconnect
         manualDisconnectRequested = true
         shouldAutoReconnect = false
         reconnectAttempt = 0
+        pendingSstpStartAfterPermission = null
+        pendingOpenVpnStartAfterPermission = false
         reconnectJob?.cancel()
         connectJob?.cancel()
 
@@ -648,9 +697,8 @@ class VpnManager(
                 autoReconnectArmed = false
             )
         }
-        refreshNotification()
 
-        stopAllEnginesQuietly()
+        stopRunningEnginesQuietly()
 
         _state.update {
             it.copy(
@@ -665,20 +713,21 @@ class VpnManager(
         refreshNotification()
     }
 
-    private fun stopAllEnginesQuietly() {
-        runCatching {
-            if (bongoVpn.isConnected()) {
-                bongoVpn.stopVpn()
-            } else {
-                bongoVpn.stopVpn()
+    private fun stopRunningEnginesQuietly() {
+        if (bongoVpnStarted || runCatching { bongoVpn.isConnected() }.getOrDefault(false)) {
+            runCatching { bongoVpn.stopVpn() }
+            bongoVpnStarted = false
+        }
+        if (SstpRuntimeBus.isServiceRunning.get()) {
+            runCatching {
+                activity.startService(
+                    Intent(activity, SstpVpnService::class.java).setAction(ACTION_SSTP_DISCONNECT)
+                )
             }
         }
-        runCatching {
-            activity.startService(
-                Intent(activity, SstpVpnService::class.java).setAction(ACTION_SSTP_DISCONNECT)
-            )
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            _state.value.activeProtocol == VpnProtocol.IKEV2_IPSEC
+        ) {
             runCatching {
                 val vm = activity.getSystemService(AndroidOsVpnManager::class.java)
                 vm.stopProvisionedVpnProfile()
@@ -716,7 +765,8 @@ class VpnManager(
         notificationManager.updateNotification(
             snapshot = _state.value,
             fallbackServer = fallbackNotificationServer,
-            publicIpInfo = lastPublicIpInfo
+            publicIpInfo = lastPublicIpInfo,
+            hasConnectedInSession = hasConnectedInSession
         )
     }
 

@@ -155,9 +155,9 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
         val saved = stateStore.loadState()
         val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(saved.servers)
         val stageMsg = if (sortedServers.isEmpty()) {
-            "No saved configurations yet. Tap \"Fetch VPN Gate\" to retrieve servers manually."
+            "Tap \"Update List\" to download servers, or + to add manually."
         } else {
-            "Restored ${sortedServers.size} saved configurations (manual fetch mode)."
+            "Saved ${sortedServers.size} configurations"
         }
 
         _uiState.update {

@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,6 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -43,16 +50,20 @@ fun RecentHistoryCard(
     onEditHistoryServer: (VpnServer) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (history.isEmpty()) return
+
+    var expanded by remember { mutableStateOf(false) }
+
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -63,40 +74,28 @@ fun RecentHistoryCard(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Recent Connected (Last 5)",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Recent Connected (${history.size}/5)",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = "${history.size}/5",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (history.isEmpty()) {
-                Text(
-                    text = "No successful connections yet. The 5 most recent configurations that connect successfully will always appear here for quick reconnect.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
+            if (expanded) {
+                Spacer(modifier = Modifier.height(8.dp))
                 history.forEachIndexed { index, entry ->
                     if (index > 0) {
                         HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 8.dp),
+                            modifier = Modifier.padding(vertical = 6.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
@@ -132,17 +131,16 @@ fun RecentHistoryCard(
                                     )
                                 }
                             }
-                            val sub = buildString {
-                                append(server.ip)
-                                if (!entry.publicIpAtConnect.isNullOrBlank()) {
-                                    append(" · Exit ${entry.publicIpAtConnect}")
-                                }
-                                if (!entry.geoSummary.isNullOrBlank()) {
-                                    append(" (${entry.geoSummary})")
-                                }
-                            }
                             Text(
-                                text = sub,
+                                text = buildString {
+                                    append(server.ip)
+                                    if (!entry.publicIpAtConnect.isNullOrBlank()) {
+                                        append(" · Exit ${entry.publicIpAtConnect}")
+                                    }
+                                    if (!entry.geoSummary.isNullOrBlank()) {
+                                        append(" (${entry.geoSummary})")
+                                    }
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isCurrent) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -153,26 +151,24 @@ fun RecentHistoryCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = { onEditHistoryServer(server) },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
                                     contentDescription = "Edit config",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
-                            FilledTonalButton(
+                            FilledTonalIconButton(
                                 onClick = { onConnectHistory(server, entry.connectedProtocol) },
-                                shape = RoundedCornerShape(10.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "Connect",
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (isCurrent) "Active" else "Connect")
                             }
                         }
                     }

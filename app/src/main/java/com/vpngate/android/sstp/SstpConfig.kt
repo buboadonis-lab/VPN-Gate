@@ -7,6 +7,7 @@ package com.vpngate.android.sstp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val AUTH_PROTOCOl_PAP = "PAP"
@@ -57,6 +58,8 @@ data class SstpRuntimeSnapshot(
 object SstpRuntimeBus {
     @Volatile
     var pendingConfig: SstpProfileConfig? = null
+
+    val isServiceRunning = AtomicBoolean(false)
 
     private val _snapshot = MutableStateFlow(SstpRuntimeSnapshot())
     val snapshot: StateFlow<SstpRuntimeSnapshot> = _snapshot.asStateFlow()

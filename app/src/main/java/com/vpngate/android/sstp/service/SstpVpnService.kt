@@ -37,6 +37,7 @@ class SstpVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        SstpRuntimeBus.isServiceRunning.set(true)
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     }
 
@@ -57,7 +58,27 @@ class SstpVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
 
-                beForegrounded(config)
+                if (prepare(this) != null) {
+                    SstpRuntimeBus.updateState(
+                        SstpEngineState.ERROR,
+                        "VPN permission required",
+                        "Grant VPN permission first before starting MS-SSTP."
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                val fgOk = runCatching { beForegrounded(config) }.isSuccess
+                if (!fgOk) {
+                    SstpRuntimeBus.updateState(
+                        SstpEngineState.ERROR,
+                        "Unable to start foreground VPN service",
+                        "Android blocked starting the VPN foreground service."
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
                 SstpRuntimeBus.resetForConnect("Connecting ${config.protocolLabel} to ${config.hostname}:${config.port}...")
                 controller = Controller(SharedBridge(this, config)).also {
                     it.launchJobMain()
@@ -136,6 +157,7 @@ class SstpVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        SstpRuntimeBus.isServiceRunning.set(false)
         controller?.kill(cleanup = null, onDone = null)
         controller = null
         scope.cancel()

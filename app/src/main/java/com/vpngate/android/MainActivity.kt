@@ -1,12 +1,16 @@
 package com.vpngate.android
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vpngate.android.ui.VpnGateApp
 import com.vpngate.android.ui.VpnGateViewModel
@@ -27,6 +31,17 @@ class MainActivity : AppCompatActivity() {
         vpnManager.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Refresh notification if VPN connected while waiting for notification permission
+        val ui = viewModel.uiState.value
+        vpnManager.setNotificationContext(
+            fallbackServer = ui.lastConnectedServer ?: ui.allServers.firstOrNull(),
+            publicIpInfo = ui.publicIpInfo
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,7 +51,7 @@ class MainActivity : AppCompatActivity() {
             apiClient = viewModel.apiClient,
             vpnPermissionLauncher = vpnConsentLauncher
         )
-        vpnManager.requestNotificationPermissionIfNeeded()
+        requestNotificationPermissionIfNeeded()
 
         wireNotificationControls()
         observeVpnAndUiState()
@@ -60,6 +75,18 @@ class MainActivity : AppCompatActivity() {
                         vpnManager.disconnect()
                     }
                 )
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
