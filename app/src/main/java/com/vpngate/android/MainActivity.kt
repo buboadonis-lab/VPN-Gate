@@ -1,16 +1,22 @@
 package com.vpngate.android
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vpngate.android.ui.VpnGateApp
 import com.vpngate.android.ui.VpnGateViewModel
 import com.vpngate.android.ui.theme.VPNGateTheme
+import com.vpngate.android.vpn.VpnControlReceiver
 import com.vpngate.android.vpn.VpnManager
 import com.vpngate.android.vpn.VpnNotificationActionDispatcher
 import com.vpngate.android.vpn.VpnStatus
@@ -27,6 +33,18 @@ class MainActivity : AppCompatActivity() {
         vpnManager.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val ui = viewModel.uiState.value
+        vpnManager.setNotificationContext(
+            fallbackServer = ui.lastConnectedServer ?: ui.allServers.firstOrNull(),
+            publicIpInfo = ui.publicIpInfo,
+            fallbackProtocol = ui.lastConnectedProtocol,
+            wasActive = ui.lastConnectionWasActive
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,10 +54,19 @@ class MainActivity : AppCompatActivity() {
             apiClient = viewModel.apiClient,
             vpnPermissionLauncher = vpnConsentLauncher
         )
-        vpnManager.requestNotificationPermissionIfNeeded()
+        requestNotificationPermissionIfNeeded()
 
         wireNotificationControls()
         observeVpnAndUiState()
+
+        val initialUi = viewModel.uiState.value
+        vpnManager.syncConnectionStatus(
+            fallbackServer = initialUi.lastConnectedServer,
+            fallbackProtocol = initialUi.lastConnectedProtocol,
+            wasActive = initialUi.lastConnectionWasActive
+        )
+
+        handleDisconnectIntent(intent)
 
         setContent {
             VPNGateTheme {
@@ -60,6 +87,46 @@ class MainActivity : AppCompatActivity() {
                         vpnManager.disconnect()
                     }
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDisconnectIntent(intent)
+    }
+
+    private fun handleDisconnectIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(VpnControlReceiver.EXTRA_DISCONNECT_FROM_NOTIFICATION, false) == true) {
+            intent.removeExtra(VpnControlReceiver.EXTRA_DISCONNECT_FROM_NOTIFICATION)
+            viewModel.onVpnDisconnectedByUser()
+            if (::vpnManager.isInitialized) {
+                vpnManager.disconnect()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::vpnManager.isInitialized) {
+            val ui = viewModel.uiState.value
+            vpnManager.syncConnectionStatus(
+                fallbackServer = ui.lastConnectedServer,
+                fallbackProtocol = ui.lastConnectedProtocol,
+                wasActive = ui.lastConnectionWasActive
+            )
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
@@ -111,7 +178,9 @@ class MainActivity : AppCompatActivity() {
             viewModel.uiState.collect { ui ->
                 vpnManager.setNotificationContext(
                     fallbackServer = ui.lastConnectedServer ?: ui.allServers.firstOrNull(),
-                    publicIpInfo = ui.publicIpInfo
+                    publicIpInfo = ui.publicIpInfo,
+                    fallbackProtocol = ui.lastConnectedProtocol,
+                    wasActive = ui.lastConnectionWasActive
                 )
             }
         }

@@ -56,7 +56,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = enableMinify
-            isShrinkResources = enableMinify
+            // Keep AAR resources intact so BongoVpn/OpenVPN dynamic resource lookups never fail
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -68,6 +68,7 @@ data class VpnGateUiState(
     val recentHistory: List<ConnectionHistoryEntry> = emptyList(),
     val lastConnectedServerId: String? = null,
     val lastConnectedProtocol: VpnProtocol? = null,
+    val lastConnectionWasActive: Boolean = false,
     val publicIpInfo: PublicIpInfo? = null,
     val sortOption: SortOption = SortOption.SESSIONS_AND_QUALITY,
     val userSelectedSort: Boolean = false,
@@ -153,11 +154,13 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
 
     private fun restoreSavedState() {
         val saved = stateStore.loadState()
+        val defaultProto = saved.networkSettings.defaultProtocol
         val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(saved.servers)
+            .map { applyPreferredProtocol(it, defaultProto) }
         val stageMsg = if (sortedServers.isEmpty()) {
-            "No saved configurations yet. Tap \"Fetch VPN Gate\" to retrieve servers manually."
+            "Tap \"Update List\" to download servers, or + to add manually."
         } else {
-            "Restored ${sortedServers.size} saved configurations (manual fetch mode)."
+            "Saved ${sortedServers.size} configurations"
         }
 
         _uiState.update {
@@ -175,6 +178,7 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
                 recentHistory = saved.recentHistory,
                 lastConnectedServerId = saved.lastConnectedServerId,
                 lastConnectedProtocol = saved.lastConnectedProtocol,
+                lastConnectionWasActive = saved.lastConnectionWasActive,
                 publicIpInfo = saved.publicIpInfo,
                 sortOption = saved.sortOption
             )
@@ -214,9 +218,11 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
             }
 
             // Preserve user's manual & edited configurations when refreshing crawled servers
+            val defaultProto = _uiState.value.networkSettings.defaultProtocol
             val preservedCustom = _uiState.value.allServers.filter { it.isManual || it.isEdited }
             val preservedIds = preservedCustom.map { it.id }.toSet()
             val combinedServers = preservedCustom + response.servers.filter { it.id !in preservedIds }
+                .map { applyPreferredProtocol(it, defaultProto) }
             val sortedServers = ServerSorter.sortInitialBySessionsAndQuality(combinedServers)
 
             val currentCreds = _uiState.value.credentials
@@ -522,7 +528,29 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setProtocolFilter(filter: ProtocolFilter) {
-        _uiState.update { it.copy(protocolFilter = filter) }
+        val targetProto = when (filter) {
+            ProtocolFilter.OPENVPN_TCP -> VpnProtocol.TCP
+            ProtocolFilter.OPENVPN_UDP -> VpnProtocol.UDP
+            ProtocolFilter.MS_SSTP -> VpnProtocol.MS_SSTP
+            ProtocolFilter.SSL_VPN -> VpnProtocol.SSL_VPN
+            ProtocolFilter.L2TP_IPSEC -> VpnProtocol.L2TP_IPSEC
+            ProtocolFilter.IKEV2_IPSEC -> VpnProtocol.IKEV2_IPSEC
+            ProtocolFilter.ALL, ProtocolFilter.MANUAL -> null
+        }
+        _uiState.update { state ->
+            val updatedServers = if (targetProto != null) {
+                state.allServers.map { server ->
+                    val hasEp = server.effectiveProtocols.any { it.protocol == targetProto }
+                    if (hasEp) server.copy(selectedProtocol = targetProto) else server
+                }
+            } else {
+                state.allServers
+            }
+            state.copy(
+                protocolFilter = filter,
+                allServers = updatedServers
+            )
+        }
     }
 
     fun toggleReachableOnly() {
@@ -568,6 +596,31 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
     fun updateNetworkSettings(settings: NetworkSettings) {
         stateStore.saveNetworkSettings(settings)
         _uiState.update { it.copy(networkSettings = settings, showNetworkSettingsDialog = false) }
+    }
+
+    fun setDefaultProtocol(protocol: VpnProtocol?) {
+        val updatedSettings = _uiState.value.networkSettings.copy(defaultProtocol = protocol)
+        stateStore.saveNetworkSettings(updatedSettings)
+        val updatedServers = _uiState.value.allServers.map { server ->
+            applyPreferredProtocol(server, protocol)
+        }
+        stateStore.saveServers(updatedServers, _uiState.value.lastFetchedAtMs, _uiState.value.sourceUrl.orEmpty())
+        _uiState.update { state ->
+            val updatedDetail = state.selectedServerForDetails?.let { detail ->
+                detail.copy(server = applyPreferredProtocol(detail.server, protocol))
+            }
+            state.copy(
+                networkSettings = updatedSettings,
+                allServers = updatedServers,
+                selectedServerForDetails = updatedDetail
+            )
+        }
+    }
+
+    private fun applyPreferredProtocol(server: VpnServer, preferred: VpnProtocol?): VpnServer {
+        if (preferred == null || preferred == VpnProtocol.UNKNOWN) return server
+        val hasEndpoint = server.effectiveProtocols.any { it.protocol == preferred }
+        return if (hasEndpoint) server.copy(selectedProtocol = preferred) else server
     }
 
     fun openCreateConfigDialog() {

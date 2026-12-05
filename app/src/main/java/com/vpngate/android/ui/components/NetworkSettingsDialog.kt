@@ -162,7 +162,7 @@ fun NetworkSettingsDialog(
             TextButton(
                 onClick = {
                     onSave(
-                        NetworkSettings(
+                        current.copy(
                             useCustomDns = useCustomDns,
                             primaryDns = primaryDns.trim().ifBlank { "1.1.1.1" },
                             secondaryDns = secondaryDns.trim(),
