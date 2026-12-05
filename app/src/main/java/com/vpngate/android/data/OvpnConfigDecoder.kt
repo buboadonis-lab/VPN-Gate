@@ -125,6 +125,10 @@ object OvpnConfigDecoder {
                     VpnProtocol.UDP -> "proto udp"
                     else -> lines[i]
                 }
+            } else if ((targetProtocol == VpnProtocol.TCP || targetProtocol == VpnProtocol.SSL_VPN) &&
+                lower.startsWith("explicit-exit-notify")
+            ) {
+                lines[i] = "# $trimmed"
             } else if (lower.startsWith("remote ")) {
                 val parts = trimmed.split(Regex("\\s+"))
                 val hostPart = if (preferDirectIp && serverIp.isNotBlank()) serverIp else parts.getOrNull(1) ?: serverIp

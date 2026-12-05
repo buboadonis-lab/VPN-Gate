@@ -197,18 +197,6 @@ jobs:
       - name: Run Windows unit tests
         run: dotnet test windows/VPNGate.sln --configuration Release --verbosity normal
 
-      - name: Publish portable Windows single-file executable
-        run: |
-          dotnet publish windows/VPNGate.Windows/VPNGate.Windows.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -p:Version="${{ needs.meta.outputs.version_name }}" `
-            -o windows-publish
-
       - name: Bundle portable OpenVPN binaries + Wintun driver (best-effort)
         shell: pwsh
         run: |
@@ -233,12 +221,26 @@ jobs:
                   Remove-Item "wintun.zip", "wintun-ext" -Recurse -Force -ErrorAction SilentlyContinue
                 }
               }
+              # Also embed OpenVPN + Wintun bundle inside the standalone single-file VPNGate.exe
+              Compress-Archive -Path "portable-pkg/openvpn/*" -DestinationPath "windows/VPNGate.Windows/Assets/openvpn-bundle.zip" -Force
               Write-Host "Bundled portable OpenVPN binaries + Wintun:"
               Get-ChildItem portable-pkg/openvpn
             }
           } catch {
             Write-Warning "Could not bundle OpenVPN/Wintun: $_"
           }
+
+      - name: Publish portable Windows single-file executable
+        run: |
+          dotnet publish windows/VPNGate.Windows/VPNGate.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version="${{ needs.meta.outputs.version_name }}" `
+            -o windows-publish
 
       - name: Package portable Windows release
         shell: pwsh

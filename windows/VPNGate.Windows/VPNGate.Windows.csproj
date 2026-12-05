@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <EmbeddedResource Include="Assets\openvpn-bundle.zip" Condition="Exists('Assets\openvpn-bundle.zip')" LogicalName="VPNGate.Windows.Assets.openvpn-bundle.zip" />
   </ItemGroup>
 
 </Project>

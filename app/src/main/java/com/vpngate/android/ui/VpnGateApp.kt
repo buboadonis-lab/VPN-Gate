@@ -340,13 +340,18 @@ fun VpnGateApp(
                             label = { Text("Reachable (${uiState.reachableCount})") }
                         )
 
-                        ProtocolFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = uiState.protocolFilter == filter,
-                                onClick = { viewModel.setProtocolFilter(filter) },
-                                label = { Text(filter.label) }
-                            )
-                        }
+                        ProtocolFilter.entries
+                            .filter { filter ->
+                                filter != ProtocolFilter.L2TP_IPSEC ||
+                                    VpnProtocol.L2TP_IPSEC.isSupportedOnAndroidDevice()
+                            }
+                            .forEach { filter ->
+                                FilterChip(
+                                    selected = uiState.protocolFilter == filter,
+                                    onClick = { viewModel.setProtocolFilter(filter) },
+                                    label = { Text(filter.label) }
+                                )
+                            }
                     }
 
                     Text(

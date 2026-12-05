@@ -52,7 +52,7 @@ fun SettingsSheet(
         VpnProtocol.SSL_VPN to VpnProtocol.SSL_VPN.shortLabel,
         VpnProtocol.L2TP_IPSEC to VpnProtocol.L2TP_IPSEC.shortLabel,
         VpnProtocol.IKEV2_IPSEC to VpnProtocol.IKEV2_IPSEC.shortLabel
-    )
+    ).filter { (proto, _) -> proto == null || proto.isSupportedOnAndroidDevice() }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -206,7 +206,7 @@ fun SettingsSheet(
                         text = "• OVPN-TCP / OVPN-UDP: OpenVPN tunnels\n" +
                             "• MS-SSTP: Microsoft Secure Socket Tunneling Protocol (TLS port 443, separate from OpenVPN)\n" +
                             "• SSL-VPN: SoftEther SSL-VPN over HTTPS/TLS\n" +
-                            "• L2TP/IPsec & IKEv2: IPsec protocols (Android 12+ routes L2TP nodes via MS-SSTP or System VPN)",
+                            "• IKEv2 / L2TP: IPsec protocols (Android 12+ removed L2TP/IPsec support; use OpenVPN or MS-SSTP)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -1,5 +1,7 @@
 package com.vpngate.android.model
 
+import android.os.Build
+
 enum class VpnProtocol(val label: String, val shortLabel: String) {
     TCP("OpenVPN TCP", "OVPN-TCP"),
     UDP("OpenVPN UDP", "OVPN-UDP"),
@@ -14,6 +16,11 @@ enum class VpnProtocol(val label: String, val shortLabel: String) {
 
     val isSstpEngine: Boolean
         get() = this == MS_SSTP || this == SSL_VPN
+
+    fun isSupportedOnAndroidDevice(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = when (this) {
+        L2TP_IPSEC -> sdkInt < Build.VERSION_CODES.S
+        else -> true
+    }
 }
 
 data class ProtocolEndpoint(

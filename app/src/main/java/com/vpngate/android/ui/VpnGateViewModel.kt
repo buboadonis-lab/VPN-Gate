@@ -618,9 +618,18 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyPreferredProtocol(server: VpnServer, preferred: VpnProtocol?): VpnServer {
-        if (preferred == null || preferred == VpnProtocol.UNKNOWN) return server
-        val hasEndpoint = server.effectiveProtocols.any { it.protocol == preferred }
-        return if (hasEndpoint) server.copy(selectedProtocol = preferred) else server
+        val devicePreferred = preferred?.takeIf { it.isSupportedOnAndroidDevice() }
+        if (devicePreferred != null && devicePreferred != VpnProtocol.UNKNOWN) {
+            val hasEndpoint = server.effectiveProtocols.any { it.protocol == devicePreferred }
+            if (hasEndpoint) return server.copy(selectedProtocol = devicePreferred)
+        }
+        if (!server.selectedProtocol.isSupportedOnAndroidDevice()) {
+            val fallback = server.effectiveProtocols
+                .firstOrNull { it.protocol.isSupportedOnAndroidDevice() }
+                ?.protocol ?: VpnProtocol.TCP
+            return server.copy(selectedProtocol = fallback)
+        }
+        return server
     }
 
     fun openCreateConfigDialog() {

@@ -25,6 +25,7 @@ public static class VpnGateHtmlParser
     private static readonly Regex TagRegex = new(@"<[^>]+>", RegexOptions.Singleline | RegexOptions.Compiled);
     private static readonly Regex IpRegex = new(@"\b(\d{1,3}(?:\.\d{1,3}){3})\b", RegexOptions.Compiled);
     private static readonly Regex HostRegex = new(@"([a-zA-Z0-9._-]+\.opengw\.net(?::\d+)?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SstpHostLineRegex = new(@"([a-zA-Z0-9._-]+\.[a-zA-Z]{2,}(?::\d+)?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex SslPortRegex = new(@"SSL-VPN[^0-9]{0,20}(?:TCP)?[:\s]*([0-9]{2,5})", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex OvpnLinkRegex = new("href=[\"']([^\"']*do_openvpn\\.aspx[^\"']*)[\"']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex OvpnDownloadRegex = new("href=[\"']([^\"']*openvpn_download\\.aspx[^\"']*)[\"']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -132,14 +133,20 @@ public static class VpnGateHtmlParser
                     endpoints.Add(new ProtocolEndpoint(VpnProtocol.TCP, 443, ip));
             }
 
-            // MS-SSTP
-            var sstpCell = cells.FirstOrDefault(c => c.Contains("SSTP", StringComparison.OrdinalIgnoreCase) || c.Contains("opengw.net", StringComparison.OrdinalIgnoreCase));
+            // MS-SSTP: match ONLY the actual SSTP cell (never the DDNS cell)
+            var sstpCell = cells.FirstOrDefault(c =>
+                c.Contains("SSTP", StringComparison.OrdinalIgnoreCase) ||
+                c.Contains("howto_sstp.aspx", StringComparison.OrdinalIgnoreCase));
             string? sstpHost = null;
             int? sstpPort = null;
-            if (sstpCell is not null || HostRegex.IsMatch(fullText))
+            if (sstpCell is not null)
             {
-                var sstpPlain = StripTags(sstpCell ?? fullText);
+                var sstpPlain = StripTags(sstpCell);
                 var hm = HostRegex.Match(sstpPlain);
+                if (!hm.Success)
+                {
+                    hm = SstpHostLineRegex.Match(sstpPlain);
+                }
                 if (hm.Success)
                 {
                     var parts = hm.Groups[1].Value.Split(':');
@@ -149,7 +156,7 @@ public static class VpnGateHtmlParser
                 else
                 {
                     sstpHost = hostName;
-                    sstpPort = sslPort ?? 443;
+                    sstpPort = 443;
                 }
                 endpoints.Add(new ProtocolEndpoint(VpnProtocol.MS_SSTP, sstpPort.Value, sstpHost, "TLS/SSTP"));
             }

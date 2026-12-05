@@ -619,17 +619,28 @@ class VpnManager(
 
             protocol == VpnProtocol.L2TP_IPSEC -> {
                 shouldAutoReconnect = false
-                val psk = server.ipsecPsk?.takeIf { it.isNotBlank() } ?: "vpn"
-                _state.update {
-                    it.copy(
-                        status = VpnStatus.ERROR,
-                        statusDetail = "L2TP/IPsec requires System VPN Settings",
-                        errorMessage = "Android 12+ removed built-in L2TP/IPsec APIs. Configure in System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or pick OpenVPN TCP/UDP or MS-SSTP.",
-                        autoReconnectArmed = false
-                    )
-                }
-                runCatching {
-                    activity.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    _state.update {
+                        it.copy(
+                            status = VpnStatus.ERROR,
+                            statusDetail = "L2TP/IPsec not supported on Android 12+",
+                            errorMessage = "Android 12+ removed L2TP/IPsec from the OS and System VPN Settings. Select OpenVPN TCP, OpenVPN UDP, or MS-SSTP on this server.",
+                            autoReconnectArmed = false
+                        )
+                    }
+                } else {
+                    val psk = server.ipsecPsk?.takeIf { it.isNotBlank() } ?: "vpn"
+                    _state.update {
+                        it.copy(
+                            status = VpnStatus.ERROR,
+                            statusDetail = "L2TP/IPsec requires System VPN Settings",
+                            errorMessage = "Configure in System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or select OpenVPN TCP/UDP or MS-SSTP.",
+                            autoReconnectArmed = false
+                        )
+                    }
+                    runCatching {
+                        activity.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                    }
                 }
                 refreshNotification()
             }

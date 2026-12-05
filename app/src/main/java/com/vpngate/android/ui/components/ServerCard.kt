@@ -178,35 +178,37 @@ fun ServerCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Multi-protocol endpoints supported by this server (tappable to select active protocol)
+            // Multi-protocol endpoints supported on this Android version (tappable to select active protocol)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                server.effectiveProtocols.forEach { ep ->
-                    val selected = ep.protocol == server.selectedProtocol
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier.clickable { onProtocolSelect(ep.protocol) }
-                    ) {
-                        Text(
-                            text = "${ep.protocol.shortLabel} :${ep.port}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                server.effectiveProtocols
+                    .filter { it.protocol.isSupportedOnAndroidDevice() }
+                    .forEach { ep ->
+                        val selected = ep.protocol == server.selectedProtocol
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
                             color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimary
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme.surfaceVariant
                             },
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                            modifier = Modifier.clickable { onProtocolSelect(ep.protocol) }
+                        ) {
+                            Text(
+                                text = "${ep.protocol.shortLabel} :${ep.port}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
-                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

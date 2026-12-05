@@ -53,9 +53,9 @@ fun ConfigEditorDialog(
     var countryCode by remember { mutableStateOf(existingServer?.countryShort ?: "UN") }
     var protocol by remember {
         mutableStateOf(
-            existingServer?.selectedProtocol?.takeIf { it != VpnProtocol.UNKNOWN }
-                ?: defaultProtocol?.takeIf { it != VpnProtocol.UNKNOWN }
-                ?: VpnProtocol.MS_SSTP
+            existingServer?.selectedProtocol?.takeIf { it != VpnProtocol.UNKNOWN && it.isSupportedOnAndroidDevice() }
+                ?: defaultProtocol?.takeIf { it != VpnProtocol.UNKNOWN && it.isSupportedOnAndroidDevice() }
+                ?: VpnProtocol.TCP
         )
     }
     var portText by remember {
@@ -97,7 +97,7 @@ fun ConfigEditorDialog(
         VpnProtocol.SSL_VPN,
         VpnProtocol.L2TP_IPSEC,
         VpnProtocol.IKEV2_IPSEC
-    )
+    ).filter { it.isSupportedOnAndroidDevice() }
 
     AlertDialog(
         onDismissRequest = onDismiss,

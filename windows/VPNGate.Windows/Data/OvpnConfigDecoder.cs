@@ -119,6 +119,10 @@ public static class OvpnConfigDecoder
         var sawDataCiphersFallback = false;
         var sawTlsCipher = false;
 
+        var normalizedAuthPath = string.IsNullOrWhiteSpace(authFilePath)
+            ? null
+            : authFilePath.Replace('\\', '/');
+
         foreach (var rawLine in ovpnConfig.RawConfig.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
         {
             var trimmed = rawLine.Trim();
@@ -139,13 +143,18 @@ public static class OvpnConfigDecoder
             else if (trimmed.StartsWith("auth-user-pass", StringComparison.OrdinalIgnoreCase))
             {
                 sawAuthUserPass = true;
-                output.Add(!string.IsNullOrWhiteSpace(authFilePath)
-                    ? $"auth-user-pass \"{authFilePath}\""
+                output.Add(!string.IsNullOrWhiteSpace(normalizedAuthPath)
+                    ? $"auth-user-pass \"{normalizedAuthPath}\""
                     : "auth-user-pass");
             }
             else if (trimmed.Equals("auth-nocache", StringComparison.OrdinalIgnoreCase))
             {
                 output.Add("#auth-nocache");
+            }
+            else if (targetProtocol == VpnProtocol.TCP &&
+                     trimmed.StartsWith("explicit-exit-notify", StringComparison.OrdinalIgnoreCase))
+            {
+                output.Add($"# {trimmed}");
             }
             else
             {
@@ -170,8 +179,8 @@ public static class OvpnConfigDecoder
             extra.Add("tls-cipher DEFAULT:@SECLEVEL=0");
         if (!sawAuthUserPass)
         {
-            extra.Add(!string.IsNullOrWhiteSpace(authFilePath)
-                ? $"auth-user-pass \"{authFilePath}\""
+            extra.Add(!string.IsNullOrWhiteSpace(normalizedAuthPath)
+                ? $"auth-user-pass \"{normalizedAuthPath}\""
                 : "auth-user-pass");
         }
 
