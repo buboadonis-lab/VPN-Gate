@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,9 +40,7 @@ import com.vpngate.android.model.PublicIpInfo
 import com.vpngate.android.model.TunnelBenchmarkComparison
 import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.model.VpnServer
-import com.vpngate.android.ui.theme.Amber400
-import com.vpngate.android.ui.theme.Emerald400
-import com.vpngate.android.ui.theme.Rose400
+import com.vpngate.android.ui.theme.SemanticColors
 import com.vpngate.android.vpn.VpnConnectionSnapshot
 import com.vpngate.android.vpn.VpnStatus
 
@@ -61,10 +60,13 @@ fun ActiveConnectionCard(
 ) {
     val activeServer = vpnState.activeServer ?: fallbackServer
     val activeProto = vpnState.activeProtocol ?: fallbackProtocol ?: activeServer?.selectedProtocol
+    val statusSuccess = SemanticColors.success
+    val statusWarning = SemanticColors.warning
+    val statusDanger = SemanticColors.danger
     val statusColor = when (vpnState.status) {
-        VpnStatus.CONNECTED -> Emerald400
-        VpnStatus.CONNECTING, VpnStatus.RECONNECTING, VpnStatus.DISCONNECTING -> Amber400
-        VpnStatus.ERROR -> Rose400
+        VpnStatus.CONNECTED -> statusSuccess
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING, VpnStatus.DISCONNECTING -> statusWarning
+        VpnStatus.ERROR -> statusDanger
         VpnStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -76,6 +78,7 @@ fun ActiveConnectionCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -114,7 +117,7 @@ fun ActiveConnectionCard(
                                 append(vpnState.errorMessage ?: vpnState.statusDetail)
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (vpnState.status == VpnStatus.ERROR) Rose400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (vpnState.status == VpnStatus.ERROR) statusDanger else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -160,7 +163,7 @@ fun ActiveConnectionCard(
                     Text(
                         text = "Tunnel: ${tunnelComparison.tunnelLatencyMs} ms · ${FormatUtils.formatMbps(tunnelComparison.tunnelDownloadMbps)} (${tunnelComparison.retentionPercent}% of baseline)",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Emerald400
+                        color = statusSuccess
                     )
                 }
 
@@ -190,7 +193,10 @@ fun ActiveConnectionCard(
 
                     Button(
                         onClick = onDisconnect,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -218,7 +224,7 @@ fun ActiveConnectionCard(
 
             // Integrated compact Public IP & Location strip
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -234,7 +240,7 @@ fun ActiveConnectionCard(
                     Icon(
                         imageVector = Icons.Rounded.Public,
                         contentDescription = null,
-                        tint = if (vpnState.status == VpnStatus.CONNECTED) Emerald400 else MaterialTheme.colorScheme.primary,
+                        tint = if (vpnState.status == VpnStatus.CONNECTED) statusSuccess else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     when {
@@ -250,7 +256,7 @@ fun ActiveConnectionCard(
                                 Text(
                                     text = "${publicIpInfo.ipAddress} · ${publicIpInfo.flagEmoji} ${publicIpInfo.locationSummary.ifBlank { publicIpInfo.country }}",
                                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                                    color = if (vpnState.status == VpnStatus.CONNECTED) Emerald400 else MaterialTheme.colorScheme.onSurface,
+                                    color = if (vpnState.status == VpnStatus.CONNECTED) statusSuccess else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -269,7 +275,7 @@ fun ActiveConnectionCard(
                             Text(
                                 text = publicIpInfo?.errorMessage ?: "Public IP check failed",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Rose400,
+                                color = statusDanger,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

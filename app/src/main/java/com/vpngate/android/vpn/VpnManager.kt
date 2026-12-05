@@ -90,6 +90,7 @@ class VpnManager(
     }
 
     init {
+        VpnNotificationActionDispatcher.activeVpnManager = java.lang.ref.WeakReference(this)
         setupBongoListener()
         observeSstpBus()
         startStatusSyncLoop()
@@ -223,7 +224,6 @@ class VpnManager(
             SstpRuntimeBus.snapshot.collect { sstp ->
                 val activeProto = _state.value.activeProtocol
                     ?: fallbackNotificationProtocol?.takeIf { it.isSstpEngine }
-                    ?: if (SstpRuntimeBus.isServiceRunning.get()) VpnProtocol.MS_SSTP else null
                 if (activeProto == null || !activeProto.isSstpEngine) return@collect
 
                 when (sstp.state) {
@@ -618,35 +618,20 @@ class VpnManager(
             }
 
             protocol == VpnProtocol.L2TP_IPSEC -> {
-                if (server.sstpHostname != null || server.sslVpnPort != null) {
-                    _state.update {
-                        it.copy(
-                            statusDetail = "Android 12+ removed native L2TP/IPsec; bridging via MS-SSTP/TLS on ${server.hostName}..."
-                        )
-                    }
-                    performConnect(
-                        server = server,
-                        protocol = VpnProtocol.MS_SSTP,
-                        credentials = credentials,
-                        networkSettings = networkSettings,
-                        authMode = authMode
+                shouldAutoReconnect = false
+                val psk = server.ipsecPsk?.takeIf { it.isNotBlank() } ?: "vpn"
+                _state.update {
+                    it.copy(
+                        status = VpnStatus.ERROR,
+                        statusDetail = "L2TP/IPsec requires System VPN Settings",
+                        errorMessage = "Android 12+ removed built-in L2TP/IPsec APIs. Configure in System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or pick OpenVPN TCP/UDP or MS-SSTP.",
+                        autoReconnectArmed = false
                     )
-                } else {
-                    shouldAutoReconnect = false
-                    val psk = server.ipsecPsk?.takeIf { it.isNotBlank() } ?: "vpn"
-                    _state.update {
-                        it.copy(
-                            status = VpnStatus.ERROR,
-                            statusDetail = "L2TP/IPsec requires System VPN Settings",
-                            errorMessage = "Android 12+ removed built-in L2TP/IPsec APIs. Use System VPN Settings (Server: ${server.ip}, PSK: $psk, User: $effectiveUser, Pass: $effectivePass) or choose MS-SSTP / OpenVPN.",
-                            autoReconnectArmed = false
-                        )
-                    }
-                    runCatching {
-                        activity.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
-                    }
-                    refreshNotification()
                 }
+                runCatching {
+                    activity.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                }
+                refreshNotification()
             }
         }
     }
@@ -733,51 +718,26 @@ class VpnManager(
         val protocol = _state.value.activeProtocol ?: VpnProtocol.TCP
 
         if (isAuthFailure && server != null && !manualDisconnectRequested) {
-            when (currentAuthAttemptIndex) {
-                0 -> {
-                    currentAuthAttemptIndex = 1
-                    connectJob?.cancel()
-                    connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
-                        _state.update {
-                            it.copy(
-                                status = VpnStatus.CONNECTING,
-                                statusDetail = "Auth Failed — retrying with alternate auth mode & site defaults (vpn/vpn)..."
-                            )
-                        }
-                        delay(800L)
-                        performConnect(
-                            server = server,
-                            protocol = protocol,
-                            credentials = VpnCredentials.siteDefault(),
-                            networkSettings = lastNetworkSettings,
-                            authMode = OvpnAuthMode.PRESERVE_ORIGINAL
+            if (currentAuthAttemptIndex == 0) {
+                currentAuthAttemptIndex = 1
+                connectJob?.cancel()
+                connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
+                    _state.update {
+                        it.copy(
+                            status = VpnStatus.CONNECTING,
+                            statusDetail = "Auth Failed on ${protocol.shortLabel} — retrying with site defaults (vpn/vpn)..."
                         )
                     }
-                    return
+                    delay(800L)
+                    performConnect(
+                        server = server,
+                        protocol = protocol,
+                        credentials = VpnCredentials.siteDefault(),
+                        networkSettings = lastNetworkSettings,
+                        authMode = OvpnAuthMode.PRESERVE_ORIGINAL
+                    )
                 }
-                1 -> {
-                    currentAuthAttemptIndex = 2
-                    if (protocol.isOpenVpn && server.sstpHostname != null) {
-                        connectJob?.cancel()
-                        connectJob = activity.lifecycleScope.launch(coroutineErrorHandler) {
-                            _state.update {
-                                it.copy(
-                                    status = VpnStatus.CONNECTING,
-                                    statusDetail = "OpenVPN Auth Failed — falling back to MS-SSTP on ${server.hostName}..."
-                                )
-                            }
-                            delay(800L)
-                            performConnect(
-                                server = server,
-                                protocol = VpnProtocol.MS_SSTP,
-                                credentials = VpnCredentials.siteDefault(),
-                                networkSettings = lastNetworkSettings,
-                                authMode = OvpnAuthMode.FORCE_AUTH_USER_PASS
-                            )
-                        }
-                        return
-                    }
-                }
+                return
             }
         }
 
@@ -946,6 +906,9 @@ class VpnManager(
     }
 
     fun release() {
+        if (VpnNotificationActionDispatcher.activeVpnManager?.get() === this) {
+            VpnNotificationActionDispatcher.activeVpnManager = null
+        }
         reconnectJob?.cancel()
         connectJob?.cancel()
         runCatching { bongoVpn.release() }

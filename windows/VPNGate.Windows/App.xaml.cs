@@ -12,6 +12,8 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ThemePalette.Apply(ThemePalette.DetectWindowsDarkMode());
+
         _tray = new WindowsTrayNotificationService();
         _vm = new MainViewModel(_tray);
 
@@ -22,6 +24,7 @@ public partial class App : System.Windows.Application
         {
             window.Show();
             window.WindowState = WindowState.Normal;
+            window.ClampToWorkArea();
             window.Activate();
         });
         _tray.ExitRequested += () => Dispatcher.Invoke(() =>

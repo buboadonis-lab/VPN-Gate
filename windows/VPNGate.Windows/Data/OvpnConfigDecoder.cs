@@ -115,6 +115,9 @@ public static class OvpnConfigDecoder
         var output = new List<string>();
         var sawProto = false;
         var sawAuthUserPass = false;
+        var sawDataCiphers = false;
+        var sawDataCiphersFallback = false;
+        var sawTlsCipher = false;
 
         foreach (var rawLine in ovpnConfig.RawConfig.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
         {
@@ -140,33 +143,59 @@ public static class OvpnConfigDecoder
                     ? $"auth-user-pass \"{authFilePath}\""
                     : "auth-user-pass");
             }
+            else if (trimmed.Equals("auth-nocache", StringComparison.OrdinalIgnoreCase))
+            {
+                output.Add("#auth-nocache");
+            }
             else
             {
+                if (trimmed.StartsWith("data-ciphers ", StringComparison.OrdinalIgnoreCase))
+                    sawDataCiphers = true;
+                else if (trimmed.StartsWith("data-ciphers-fallback ", StringComparison.OrdinalIgnoreCase))
+                    sawDataCiphersFallback = true;
+                else if (trimmed.StartsWith("tls-cipher ", StringComparison.OrdinalIgnoreCase))
+                    sawTlsCipher = true;
                 output.Add(rawLine);
             }
         }
 
+        var extra = new List<string>();
         if (!sawProto)
-            output.Add($"proto {protoKeyword}");
+            extra.Add($"proto {protoKeyword}");
+        if (!sawDataCiphers)
+            extra.Add("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC");
+        if (!sawDataCiphersFallback)
+            extra.Add("data-ciphers-fallback AES-128-CBC");
+        if (!sawTlsCipher)
+            extra.Add("tls-cipher DEFAULT:@SECLEVEL=0");
         if (!sawAuthUserPass)
         {
-            output.Add(!string.IsNullOrWhiteSpace(authFilePath)
+            extra.Add(!string.IsNullOrWhiteSpace(authFilePath)
                 ? $"auth-user-pass \"{authFilePath}\""
                 : "auth-user-pass");
         }
 
         foreach (var dns in customDnsServers.Where(d => !string.IsNullOrWhiteSpace(d)))
         {
-            output.Add($"dhcp-option DNS {dns.Trim()}");
+            extra.Add($"dhcp-option DNS {dns.Trim()}");
         }
         if (customDnsServers.Count > 0)
         {
-            output.Add("block-outside-dns");
+            extra.Add("block-outside-dns");
         }
 
         if (!string.IsNullOrWhiteSpace(sniHostname) && targetProtocol == VpnProtocol.TCP)
         {
-            output.Add($"http-proxy-option CUSTOM-HEADER Host {sniHostname.Trim()}");
+            extra.Add($"http-proxy-option CUSTOM-HEADER Host {sniHostname.Trim()}");
+        }
+
+        if (extra.Count > 0)
+        {
+            var caIdx = output.FindIndex(l => l.TrimStart().StartsWith("<ca>", StringComparison.OrdinalIgnoreCase));
+            if (caIdx >= 0)
+                output.InsertRange(caIdx, extra);
+            else
+                output.AddRange(extra);
         }
 
         return string.Join(Environment.NewLine, output);

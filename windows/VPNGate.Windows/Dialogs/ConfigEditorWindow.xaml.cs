@@ -27,6 +27,7 @@ public partial class ConfigEditorWindow : Window
     public ConfigEditorWindow(VpnServer? existing, VpnProtocol? defaultProtocol)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ClampToWorkArea();
         _existing = existing;
 
         HeaderTitle.Text = existing is null ? "Add VPN Configuration" : "Edit Configuration";
@@ -153,4 +154,13 @@ public partial class ConfigEditorWindow : Window
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+
+    private void ClampToWorkArea()
+    {
+        var work = SystemParameters.WorkArea;
+        if (work.Height > 0 && Height > work.Height - 24) Height = Math.Max(MinHeight, work.Height - 24);
+        if (work.Width > 0 && Width > work.Width - 24) Width = Math.Max(MinWidth, work.Width - 24);
+        if (Top < work.Top) Top = work.Top + 8;
+        if (Left < work.Left) Left = work.Left + 8;
+    }
 }

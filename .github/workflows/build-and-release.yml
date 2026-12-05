@@ -209,21 +209,35 @@ jobs:
             -p:Version="${{ needs.meta.outputs.version_name }}" `
             -o windows-publish
 
-      - name: Bundle portable OpenVPN binaries (optional best-effort)
+      - name: Bundle portable OpenVPN binaries + Wintun driver (best-effort)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path portable-pkg/openvpn | Out-Null
           try {
             choco install openvpn -y --no-progress | Out-Null
-            $ovpnBin = "C:\Program Files\OpenVPN\bin"
+            $ovpnRoot = "C:\Program Files\OpenVPN"
+            $ovpnBin = "$ovpnRoot\bin"
             if (Test-Path "$ovpnBin\openvpn.exe") {
               Copy-Item "$ovpnBin\openvpn.exe" "portable-pkg/openvpn/"
               Copy-Item "$ovpnBin\*.dll" "portable-pkg/openvpn/" -ErrorAction SilentlyContinue
-              Write-Host "Bundled portable OpenVPN binaries from $ovpnBin"
+              # Ensure wintun.dll is present for zero-install portable TUN adapter
+              if (-not (Test-Path "portable-pkg/openvpn/wintun.dll")) {
+                $wt = Get-ChildItem -Path $ovpnRoot -Recurse -Filter "wintun.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($wt) {
+                  Copy-Item $wt.FullName "portable-pkg/openvpn/wintun.dll"
+                } else {
+                  Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "wintun.zip" -UseBasicParsing
+                  Expand-Archive -Path "wintun.zip" -DestinationPath "wintun-ext" -Force
+                  $wtDl = Get-ChildItem -Path "wintun-ext" -Recurse -Filter "wintun.dll" | Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1
+                  if ($wtDl) { Copy-Item $wtDl.FullName "portable-pkg/openvpn/wintun.dll" }
+                  Remove-Item "wintun.zip", "wintun-ext" -Recurse -Force -ErrorAction SilentlyContinue
+                }
+              }
+              Write-Host "Bundled portable OpenVPN binaries + Wintun:"
               Get-ChildItem portable-pkg/openvpn
             }
           } catch {
-            Write-Warning "Could not bundle OpenVPN via Chocolatey: $_"
+            Write-Warning "Could not bundle OpenVPN/Wintun: $_"
           }
 
       - name: Package portable Windows release

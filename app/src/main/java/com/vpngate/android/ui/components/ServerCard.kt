@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -34,9 +34,7 @@ import com.vpngate.android.model.BaselineConnectionMetrics
 import com.vpngate.android.model.BenchmarkStatus
 import com.vpngate.android.model.BenchmarkedVpnServer
 import com.vpngate.android.model.VpnProtocol
-import com.vpngate.android.ui.theme.Amber400
-import com.vpngate.android.ui.theme.Emerald400
-import com.vpngate.android.ui.theme.Rose400
+import com.vpngate.android.ui.theme.SemanticColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -55,11 +53,14 @@ fun ServerCard(
 ) {
     val server = item.server
     val bench = item.benchmark
+    val statusSuccess = SemanticColors.success
+    val statusWarning = SemanticColors.warning
+    val statusDanger = SemanticColors.danger
 
     val badgeColor = when (bench.status) {
-        BenchmarkStatus.PASS -> if (bench.benchmarkScore >= 75.0) Emerald400 else MaterialTheme.colorScheme.primary
-        BenchmarkStatus.SLOW -> Amber400
-        BenchmarkStatus.UNREACHABLE -> Rose400
+        BenchmarkStatus.PASS -> if (bench.benchmarkScore >= 75.0) statusSuccess else MaterialTheme.colorScheme.primary
+        BenchmarkStatus.SLOW -> statusWarning
+        BenchmarkStatus.UNREACHABLE -> statusDanger
         BenchmarkStatus.UNTESTED, BenchmarkStatus.TESTING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -68,9 +69,13 @@ fun ServerCard(
             .fillMaxWidth()
             .clickable(onClick = onDetailsClick),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActiveServer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         colors = CardDefaults.cardColors(
             containerColor = if (isActiveServer) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
             } else {
                 MaterialTheme.colorScheme.surface
             }
@@ -126,13 +131,13 @@ fun ServerCard(
                     if (server.isManual || server.isEdited) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Amber400.copy(alpha = 0.16f)
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
                         ) {
                             Text(
                                 text = if (server.isManual) "Manual" else "Edited",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Amber400,
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
@@ -244,7 +249,7 @@ fun ServerCard(
                             Text(
                                 text = "Probe timeout on ${bench.probeEndpoint} (vs your ${baseline?.latencyMs ?: "--"} ms baseline)",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Rose400,
+                                color = statusDanger,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -270,15 +275,16 @@ fun ServerCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 val hideCardConnect = isActiveServer && (isConnected || isConnectionInProgress)
                 if (hideCardConnect) {
+                    val activeColor = if (isConnected) statusSuccess else statusWarning
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = (if (isConnected) Emerald400 else Amber400).copy(alpha = 0.16f)
+                        color = activeColor.copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = if (isConnected) "Connected · Manage above" else "Connecting · Manage above",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isConnected) Emerald400 else Amber400,
+                            color = activeColor,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }

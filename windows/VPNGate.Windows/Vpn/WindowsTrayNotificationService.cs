@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms;
@@ -44,7 +45,7 @@ public sealed class WindowsTrayNotificationService : IDisposable
 
         _trayIcon = new NotifyIcon
         {
-            Icon = CreateShieldIcon(false),
+            Icon = LoadAppOrShieldIcon(false),
             Text = "VPN Gate",
             Visible = true,
             ContextMenuStrip = menu
@@ -60,7 +61,7 @@ public sealed class WindowsTrayNotificationService : IDisposable
         {
             if (_lastStatus == VpnStatus.CONNECTED)
             {
-                _trayIcon.Icon = CreateShieldIcon(false);
+                _trayIcon.Icon = LoadAppOrShieldIcon(false);
             }
             _lastStatus = snapshot.Status;
             _trayIcon.Text = "VPN Gate (Disconnected)";
@@ -92,7 +93,7 @@ public sealed class WindowsTrayNotificationService : IDisposable
 
         if (_lastStatus != VpnStatus.CONNECTED)
         {
-            _trayIcon.Icon = CreateShieldIcon(true);
+            _trayIcon.Icon = LoadAppOrShieldIcon(true);
             ShowOrUpdateToast(title, ipLine, usageLine);
         }
         else
@@ -148,14 +149,31 @@ public sealed class WindowsTrayNotificationService : IDisposable
         });
     }
 
-    private static Icon CreateShieldIcon(bool connected)
+    private static Icon LoadAppOrShieldIcon(bool connected)
     {
+        if (!connected)
+        {
+            try
+            {
+                var uri = new Uri("pack://application:,,,/Assets/app.ico");
+                var streamInfo = System.Windows.Application.GetResourceStream(uri);
+                if (streamInfo?.Stream is not null)
+                {
+                    using var ms = new MemoryStream();
+                    streamInfo.Stream.CopyTo(ms);
+                    ms.Position = 0;
+                    return new Icon(ms, new System.Drawing.Size(32, 32));
+                }
+            }
+            catch { }
+        }
+
         using var bmp = new Bitmap(32, 32);
         using var g = Graphics.FromImage(bmp);
         g.Clear(System.Drawing.Color.Transparent);
         var color = connected
-            ? System.Drawing.Color.FromArgb(52, 211, 153)
-            : System.Drawing.Color.FromArgb(56, 189, 248);
+            ? System.Drawing.Color.FromArgb(46, 107, 94)    // M3 Mineral Sage
+            : System.Drawing.Color.FromArgb(41, 82, 204);   // M3 Cobalt
         using var brush = new SolidBrush(color);
         var pts = new[]
         {
@@ -198,27 +216,27 @@ public sealed class WindowsTrayNotificationService : IDisposable
             {
                 FontSize = 14,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+                Foreground = ThemePalette.SuccessBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             _ipBlock = new TextBlock
             {
                 FontSize = 12,
                 FontFamily = new FontFamily("Consolas"),
-                Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
+                Foreground = ThemePalette.TextBrush,
                 Margin = new Thickness(0, 4, 0, 0)
             };
             _usageBlock = new TextBlock
             {
                 FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                Foreground = ThemePalette.MutedBrush,
                 Margin = new Thickness(0, 2, 0, 0)
             };
 
             var disconnectBtn = new System.Windows.Controls.Button
             {
                 Content = "Disconnect",
-                Background = new SolidColorBrush(Color.FromRgb(225, 29, 72)),
+                Background = new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)),
                 Foreground = Brushes.White,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(12, 6, 12, 6),
@@ -230,9 +248,10 @@ public sealed class WindowsTrayNotificationService : IDisposable
             var hideBtn = new System.Windows.Controls.Button
             {
                 Content = "Dismiss",
-                Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(ThemePalette.SurfaceAltColor),
+                Foreground = ThemePalette.TextBrush,
+                BorderBrush = new SolidColorBrush(ThemePalette.BorderColor),
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 6, 10, 6),
                 Margin = new Thickness(8, 0, 0, 0),
                 Cursor = System.Windows.Input.Cursors.Hand
@@ -255,8 +274,8 @@ public sealed class WindowsTrayNotificationService : IDisposable
 
             Content = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(19, 28, 49)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+                Background = new SolidColorBrush(ThemePalette.SurfaceColor),
+                BorderBrush = ThemePalette.SuccessBrush,
                 BorderThickness = new Thickness(1.2),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(14),
@@ -276,7 +295,7 @@ public sealed class WindowsTrayNotificationService : IDisposable
         {
             var area = SystemParameters.WorkArea;
             Left = area.Right - Width - 8;
-            Top = area.Bottom - 165;
+            Top = Math.Max(area.Top + 8, area.Bottom - 165);
         }
     }
 }

@@ -2,6 +2,7 @@ package com.vpngate.android
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.vpngate.android.ui.VpnGateApp
 import com.vpngate.android.ui.VpnGateViewModel
 import com.vpngate.android.ui.theme.VPNGateTheme
+import com.vpngate.android.vpn.VpnControlReceiver
 import com.vpngate.android.vpn.VpnManager
 import com.vpngate.android.vpn.VpnNotificationActionDispatcher
 import com.vpngate.android.vpn.VpnStatus
@@ -64,6 +66,8 @@ class MainActivity : AppCompatActivity() {
             wasActive = initialUi.lastConnectionWasActive
         )
 
+        handleDisconnectIntent(intent)
+
         setContent {
             VPNGateTheme {
                 VpnGateApp(
@@ -83,6 +87,22 @@ class MainActivity : AppCompatActivity() {
                         vpnManager.disconnect()
                     }
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDisconnectIntent(intent)
+    }
+
+    private fun handleDisconnectIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(VpnControlReceiver.EXTRA_DISCONNECT_FROM_NOTIFICATION, false) == true) {
+            intent.removeExtra(VpnControlReceiver.EXTRA_DISCONNECT_FROM_NOTIFICATION)
+            viewModel.onVpnDisconnectedByUser()
+            if (::vpnManager.isInitialized) {
+                vpnManager.disconnect()
             }
         }
     }

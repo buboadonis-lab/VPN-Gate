@@ -48,15 +48,12 @@ public sealed class ServerCardVm
     public Visibility ConnectButtonVisibility => HideCardConnect ? Visibility.Collapsed : Visibility.Visible;
     public Visibility ActiveBadgeVisibility => HideCardConnect ? Visibility.Visible : Visibility.Collapsed;
     public string ActiveBadgeText => IsConnected ? "Connected · Manage above" : "Connecting · Manage above";
-    public Brush ActiveBadgeBg => new SolidColorBrush(IsConnected
-        ? Color.FromArgb(40, 52, 211, 153)
-        : Color.FromArgb(40, 251, 191, 36));
-    public Brush ActiveBadgeFg => new SolidColorBrush(IsConnected
-        ? Color.FromRgb(52, 211, 153)
-        : Color.FromRgb(251, 191, 36));
+    public Brush ActiveBadgeBg => ThemePalette.StatusBadgeBg(IsConnected ? ThemePalette.SuccessColor : ThemePalette.WarningColor);
+    public Brush ActiveBadgeFg => IsConnected ? ThemePalette.SuccessBrush : ThemePalette.WarningBrush;
 
     public string? CustomBadge => Server.IsManual ? "Manual" : Server.IsEdited ? "Edited" : null;
     public Visibility CustomBadgeVisibility => CustomBadge is null ? Visibility.Collapsed : Visibility.Visible;
+    public Brush CustomBadgeBg => ThemePalette.StatusBadgeBg(ThemePalette.WarningColor);
 
     public string? ScoreBadge => Benchmark.Status == BenchmarkStatus.UNTESTED
         ? null
@@ -65,22 +62,18 @@ public sealed class ServerCardVm
 
     public Brush ScoreBadgeBg => Benchmark.Status switch
     {
-        BenchmarkStatus.PASS => Benchmark.BenchmarkScore >= 75
-            ? new SolidColorBrush(Color.FromArgb(40, 52, 211, 153))
-            : new SolidColorBrush(Color.FromArgb(40, 56, 189, 248)),
-        BenchmarkStatus.SLOW => new SolidColorBrush(Color.FromArgb(40, 251, 191, 36)),
-        BenchmarkStatus.UNREACHABLE => new SolidColorBrush(Color.FromArgb(40, 251, 113, 133)),
-        _ => new SolidColorBrush(Color.FromArgb(40, 56, 189, 248))
+        BenchmarkStatus.PASS => ThemePalette.StatusBadgeBg(Benchmark.BenchmarkScore >= 75 ? ThemePalette.SuccessColor : ThemePalette.PrimaryColor),
+        BenchmarkStatus.SLOW => ThemePalette.StatusBadgeBg(ThemePalette.WarningColor),
+        BenchmarkStatus.UNREACHABLE => ThemePalette.StatusBadgeBg(ThemePalette.DangerColor),
+        _ => ThemePalette.StatusBadgeBg(ThemePalette.PrimaryColor)
     };
 
     public Brush ScoreBadgeFg => Benchmark.Status switch
     {
-        BenchmarkStatus.PASS => Benchmark.BenchmarkScore >= 75
-            ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
-            : new SolidColorBrush(Color.FromRgb(56, 189, 248)),
-        BenchmarkStatus.SLOW => new SolidColorBrush(Color.FromRgb(251, 191, 36)),
-        BenchmarkStatus.UNREACHABLE => new SolidColorBrush(Color.FromRgb(251, 113, 133)),
-        _ => new SolidColorBrush(Color.FromRgb(56, 189, 248))
+        BenchmarkStatus.PASS => Benchmark.BenchmarkScore >= 75 ? ThemePalette.SuccessBrush : ThemePalette.PrimaryBrush,
+        BenchmarkStatus.SLOW => ThemePalette.WarningBrush,
+        BenchmarkStatus.UNREACHABLE => ThemePalette.DangerBrush,
+        _ => ThemePalette.PrimaryBrush
     };
 
     public string BenchmarkSummary => Benchmark.Status == BenchmarkStatus.UNTESTED
@@ -229,6 +222,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set
         {
             _protocolFilter = value;
+            VpnProtocol? targetProto = value switch
+            {
+                "OpenVPN TCP" => VpnProtocol.TCP,
+                "OpenVPN UDP" => VpnProtocol.UDP,
+                "MS-SSTP" => VpnProtocol.MS_SSTP,
+                "SSL-VPN" => VpnProtocol.SSL_VPN,
+                "L2TP/IPsec" => VpnProtocol.L2TP_IPSEC,
+                "IKEv2" => VpnProtocol.IKEV2_IPSEC,
+                _ => null
+            };
+            if (targetProto is not null)
+            {
+                _allServers = _allServers.Select(s =>
+                    s.EffectiveProtocols.Any(e => e.Protocol == targetProto.Value)
+                        ? s with { SelectedProtocol = targetProto.Value }
+                        : s).ToList();
+            }
             OnPropertyChanged();
             RebuildProtocolChipsBar();
             RefreshDisplayedServers();
@@ -290,25 +300,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public Brush HeroStatusFg => _vpnState.Status switch
     {
-        VpnStatus.CONNECTED => new SolidColorBrush(Color.FromRgb(52, 211, 153)),
-        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING =>
-            new SolidColorBrush(Color.FromRgb(251, 191, 36)),
-        VpnStatus.ERROR => new SolidColorBrush(Color.FromRgb(251, 113, 133)),
-        _ => new SolidColorBrush(Color.FromRgb(148, 163, 184))
+        VpnStatus.CONNECTED => ThemePalette.SuccessBrush,
+        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING => ThemePalette.WarningBrush,
+        VpnStatus.ERROR => ThemePalette.DangerBrush,
+        _ => ThemePalette.MutedBrush
     };
 
     public Brush HeroStatusBg => _vpnState.Status switch
     {
-        VpnStatus.CONNECTED => new SolidColorBrush(Color.FromArgb(40, 52, 211, 153)),
-        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING =>
-            new SolidColorBrush(Color.FromArgb(40, 251, 191, 36)),
-        VpnStatus.ERROR => new SolidColorBrush(Color.FromArgb(40, 251, 113, 133)),
-        _ => new SolidColorBrush(Color.FromArgb(40, 148, 163, 184))
+        VpnStatus.CONNECTED => ThemePalette.StatusBadgeBg(ThemePalette.SuccessColor),
+        VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING => ThemePalette.StatusBadgeBg(ThemePalette.WarningColor),
+        VpnStatus.ERROR => ThemePalette.StatusBadgeBg(ThemePalette.DangerColor),
+        _ => ThemePalette.StatusBadgeBg(ThemePalette.MutedColor)
     };
 
     public Brush HeroSubtitleFg => _vpnState.Status == VpnStatus.ERROR
-        ? new SolidColorBrush(Color.FromRgb(251, 113, 133))
-        : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+        ? ThemePalette.DangerBrush
+        : ThemePalette.MutedBrush;
 
     public bool IsConnectedOrActive => _vpnState.Status is VpnStatus.CONNECTED or VpnStatus.CONNECTING or VpnStatus.RECONNECTING or VpnStatus.DISCONNECTING;
     public Visibility ActiveControlsVisibility => IsConnectedOrActive ? Visibility.Visible : Visibility.Collapsed;
@@ -360,8 +368,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public Brush PublicIpFg => _vpnState.Status == VpnStatus.CONNECTED
-        ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
-        : new SolidColorBrush(Color.FromRgb(56, 189, 248));
+        ? ThemePalette.SuccessBrush
+        : ThemePalette.PrimaryBrush;
+
+    public void RefreshThemeBrushes()
+    {
+        NotifyHeroProperties();
+        RefreshDisplayedServers();
+    }
 
     public string ServerCountSummary =>
         $"{DisplayedServers.Count} of {_allServers.Count} servers · {StatusMessage}";

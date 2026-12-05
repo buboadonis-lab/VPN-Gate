@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.vpngate.android.model.ConnectionHistoryEntry
 import com.vpngate.android.model.VpnProtocol
 import com.vpngate.android.model.VpnServer
-import com.vpngate.android.ui.theme.Emerald400
+import com.vpngate.android.ui.theme.SemanticColors
 
 @Composable
 fun RecentHistoryCard(
@@ -58,6 +59,7 @@ fun RecentHistoryCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -143,7 +145,7 @@ fun RecentHistoryCard(
                                     }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isCurrent) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isCurrent) SemanticColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

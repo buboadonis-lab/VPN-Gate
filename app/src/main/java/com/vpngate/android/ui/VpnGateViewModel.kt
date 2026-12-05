@@ -528,7 +528,29 @@ class VpnGateViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setProtocolFilter(filter: ProtocolFilter) {
-        _uiState.update { it.copy(protocolFilter = filter) }
+        val targetProto = when (filter) {
+            ProtocolFilter.OPENVPN_TCP -> VpnProtocol.TCP
+            ProtocolFilter.OPENVPN_UDP -> VpnProtocol.UDP
+            ProtocolFilter.MS_SSTP -> VpnProtocol.MS_SSTP
+            ProtocolFilter.SSL_VPN -> VpnProtocol.SSL_VPN
+            ProtocolFilter.L2TP_IPSEC -> VpnProtocol.L2TP_IPSEC
+            ProtocolFilter.IKEV2_IPSEC -> VpnProtocol.IKEV2_IPSEC
+            ProtocolFilter.ALL, ProtocolFilter.MANUAL -> null
+        }
+        _uiState.update { state ->
+            val updatedServers = if (targetProto != null) {
+                state.allServers.map { server ->
+                    val hasEp = server.effectiveProtocols.any { it.protocol == targetProto }
+                    if (hasEp) server.copy(selectedProtocol = targetProto) else server
+                }
+            } else {
+                state.allServers
+            }
+            state.copy(
+                protocolFilter = filter,
+                allServers = updatedServers
+            )
+        }
     }
 
     fun toggleReachableOnly() {

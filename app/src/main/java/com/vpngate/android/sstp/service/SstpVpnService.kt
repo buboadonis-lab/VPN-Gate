@@ -139,7 +139,9 @@ class SstpVpnService : VpnService() {
         val disconnectIntent = PendingIntent.getBroadcast(
             this,
             102,
-            Intent(this, VpnControlReceiver::class.java).setAction(VpnControlReceiver.ACTION_DISCONNECT),
+            Intent(this, VpnControlReceiver::class.java)
+                .setAction(VpnControlReceiver.ACTION_DISCONNECT)
+                .setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

@@ -77,7 +77,9 @@ class VpnNotificationManager(private val context: Context) {
         val disconnectPending = PendingIntent.getBroadcast(
             context,
             202,
-            Intent(context, VpnControlReceiver::class.java).setAction(VpnControlReceiver.ACTION_DISCONNECT),
+            Intent(context, VpnControlReceiver::class.java)
+                .setAction(VpnControlReceiver.ACTION_DISCONNECT)
+                .setPackage(context.packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

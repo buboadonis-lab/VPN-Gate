@@ -18,6 +18,29 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = vm;
         DataContext = _vm;
+        SourceInitialized += (_, _) => ClampToWorkArea();
+        Loaded += (_, _) => ClampToWorkArea();
+    }
+
+    public void ClampToWorkArea()
+    {
+        var work = SystemParameters.WorkArea;
+        if (work.Width <= 0 || work.Height <= 0) return;
+
+        var maxW = Math.Max(MinWidth, work.Width - 24);
+        var maxH = Math.Max(MinHeight, work.Height - 24);
+
+        if (Width > maxW) Width = maxW;
+        if (Height > maxH) Height = maxH;
+
+        Left = work.Left + Math.Max(0, (work.Width - Width) / 2);
+        Top = work.Top + Math.Max(0, (work.Height - Height) / 2);
+    }
+
+    private void ToggleTheme_Click(object sender, RoutedEventArgs e)
+    {
+        ThemePalette.Apply(!ThemePalette.IsDark);
+        _vm.RefreshThemeBrushes();
     }
 
     private async void UpdateList_Click(object sender, RoutedEventArgs e) =>
