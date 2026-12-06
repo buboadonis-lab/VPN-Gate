@@ -76,6 +76,9 @@ class VpnManager(
     private var connectJob: Job? = null
     private var pendingSstpStartAfterPermission: SstpProfileConfig? = null
     private var pendingOpenVpnStartAfterPermission: Boolean = false
+    private var pendingOpenVpnConfig: String? = null
+    private var pendingOpenVpnUser: String = "vpn"
+    private var pendingOpenVpnPass: String = "vpn"
 
     private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
         _state.update {
@@ -450,7 +453,17 @@ class VpnManager(
 
         if (pendingOvpn) {
             if (granted) {
-                startBongoVpnSafe()
+                val config = pendingOpenVpnConfig
+                val user = pendingOpenVpnUser
+                val pass = pendingOpenVpnPass
+                pendingOpenVpnConfig = null
+                pendingOpenVpnUser = "vpn"
+                pendingOpenVpnPass = "vpn"
+                if (config.isNullOrBlank()) {
+                    markPermissionDenied()
+                } else {
+                    startBongoVpnSafe(config, user, pass)
+                }
             } else {
                 markPermissionDenied()
             }
@@ -480,6 +493,9 @@ class VpnManager(
         connectJob?.cancel()
         pendingSstpStartAfterPermission = null
         pendingOpenVpnStartAfterPermission = false
+        pendingOpenVpnConfig = null
+        pendingOpenVpnUser = "vpn"
+        pendingOpenVpnPass = "vpn"
         manualDisconnectRequested = false
         shouldAutoReconnect = true
         lastConnectInitiatedAtMs = System.currentTimeMillis()
@@ -530,7 +546,7 @@ class VpnManager(
         refreshNotification()
 
         when {
-            protocol.isOpenVpn -> {
+            protocol.isOpenVpn || protocol == VpnProtocol.SSL_VPN -> {
                 var ovpnInfo = server.ovpnConfig
                 if ((ovpnInfo.rawConfig.isBlank() || (ovpnInfo.protocol != protocol && server.openVpnDownloadPageUrl != null)) &&
                     server.openVpnDownloadPageUrl != null
@@ -562,26 +578,24 @@ class VpnManager(
                     targetPort = ep.port
                 )
 
-                runCatching {
-                    bongoVpn.attachFromString(preparedConfig, effectiveUser, effectivePass)
-                    val initialCountry = (lastPublicIpInfo?.country?.takeIf { it.isNotBlank() } ?: server.countryLong).uppercase()
-                    bongoVpn.showNotification()
-                        .title("VPN Connected - $initialCountry")
-                        .connectedText("IP: ${server.ip.ifBlank { server.hostName }}")
-                        .smallIcon(R.drawable.ic_vpn_shield)
-                        .showSpeed(true)
-                        .targetActivity(MainActivity::class.java)
+                if (preparedConfig.isBlank()) {
+                    handleProtocolError("Failed to prepare OpenVPN configuration")
+                    return@performConnect
+                }
 
-                    val prepareIntent = VpnService.prepare(activity)
-                    if (prepareIntent == null) {
-                        startBongoVpnSafe()
-                    } else {
-                        pendingOpenVpnStartAfterPermission = true
-                        _state.update { it.copy(statusDetail = "Waiting for Android VPN permission...") }
-                        vpnPermissionLauncher.launch(prepareIntent)
-                    }
-                }.onFailure { throwable ->
-                    handleProtocolError(throwable.message ?: "Failed to initialize OpenVPN")
+                // Always request Android VPN permission before attaching/starting the OpenVPN engine.
+                // Attaching or showing the library notification without the TUN permission is what used
+                // to crash the app on OpenVPN connections, especially on Android 12+.
+                val prepareIntent = VpnService.prepare(activity)
+                if (prepareIntent == null) {
+                    startBongoVpnSafe(preparedConfig, effectiveUser, effectivePass)
+                } else {
+                    pendingOpenVpnConfig = preparedConfig
+                    pendingOpenVpnUser = effectiveUser
+                    pendingOpenVpnPass = effectivePass
+                    pendingOpenVpnStartAfterPermission = true
+                    _state.update { it.copy(statusDetail = "Waiting for Android VPN permission...") }
+                    vpnPermissionLauncher.launch(prepareIntent)
                 }
             }
 
@@ -647,10 +661,11 @@ class VpnManager(
         }
     }
 
-    private fun startBongoVpnSafe() {
+    private fun startBongoVpnSafe(config: String, user: String, pass: String) {
         runCatching {
             bongoVpnStarted = true
             lastConnectInitiatedAtMs = System.currentTimeMillis()
+            bongoVpn.attachFromString(config, user, pass)
             bongoVpn.startVpn()
         }.onFailure { throwable ->
             bongoVpnStarted = false
@@ -833,6 +848,9 @@ class VpnManager(
         reconnectAttempt = 0
         pendingSstpStartAfterPermission = null
         pendingOpenVpnStartAfterPermission = false
+        pendingOpenVpnConfig = null
+        pendingOpenVpnUser = "vpn"
+        pendingOpenVpnPass = "vpn"
         reconnectJob?.cancel()
         connectJob?.cancel()
 

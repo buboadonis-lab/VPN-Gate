@@ -72,7 +72,9 @@ public sealed class WindowsVpnManager : IDisposable
 
         try
         {
-            if (protocol.IsOpenVpn())
+            // SSL-VPN (SoftEther) is an OpenVPN-over-TLS tunnel, NOT Windows SSTP — dial it via the
+            // OpenVPN TCP client. MS-SSTP / L2TP/IPsec / IKEv2 use the Windows RAS stack.
+            if (protocol.IsOpenVpn() || protocol == VpnProtocol.SSL_VPN)
             {
                 await ConnectOpenVpnAsync(server, protocol, user, pass, settings.PreferDirectIp, dnsList, sni);
             }

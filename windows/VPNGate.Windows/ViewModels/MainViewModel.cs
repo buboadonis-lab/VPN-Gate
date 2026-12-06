@@ -47,7 +47,7 @@ public sealed class ServerCardVm
     public bool HideCardConnect => IsActive && (IsConnected || IsConnectingOrActive);
     public Visibility ConnectButtonVisibility => HideCardConnect ? Visibility.Collapsed : Visibility.Visible;
     public Visibility ActiveBadgeVisibility => HideCardConnect ? Visibility.Visible : Visibility.Collapsed;
-    public string ActiveBadgeText => IsConnected ? "Connected · Manage above" : "Connecting · Manage above";
+    public string ActiveBadgeText => IsConnected ? "Connected" : "Connecting";
     public Brush ActiveBadgeBg => ThemePalette.StatusBadgeBg(IsConnected ? ThemePalette.SuccessColor : ThemePalette.WarningColor);
     public Brush ActiveBadgeFg => IsConnected ? ThemePalette.SuccessBrush : ThemePalette.WarningBrush;
 

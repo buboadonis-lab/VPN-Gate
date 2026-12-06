@@ -429,11 +429,13 @@ fun VpnGateApp(
                         isActiveServer = isActive,
                         isConnected = vpnState.status == VpnStatus.CONNECTED,
                         isConnectionInProgress = isConnectionInProgress,
+                        reconnectAttempt = vpnState.reconnectAttempt,
                         onProtocolSelect = { proto -> viewModel.updateServerProtocol(item.server.id, proto) },
                         onEditClick = { viewModel.openEditConfigDialog(item.server) },
                         onConnectClick = {
                             onConnectServer(item.server, item.server.selectedProtocol)
                         },
+                        onDisconnectClick = onDisconnectVpn,
                         onDetailsClick = { viewModel.openServerDetails(item) }
                     )
                 }

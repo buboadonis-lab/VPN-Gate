@@ -45,9 +45,11 @@ fun ServerCard(
     isActiveServer: Boolean,
     isConnected: Boolean,
     isConnectionInProgress: Boolean,
+    reconnectAttempt: Int = 0,
     onProtocolSelect: (VpnProtocol) -> Unit,
     onEditClick: () -> Unit,
     onConnectClick: () -> Unit,
+    onDisconnectClick: () -> Unit,
     onDetailsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -275,20 +277,38 @@ fun ServerCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                val hideCardConnect = isActiveServer && (isConnected || isConnectionInProgress)
-                if (hideCardConnect) {
-                    val activeColor = if (isConnected) statusSuccess else statusWarning
+
+                // Retry count is remembered and shown while an auto-reconnect is in flight
+                if (reconnectAttempt > 0) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = activeColor.copy(alpha = 0.16f)
+                        shape = RoundedCornerShape(8.dp),
+                        color = statusWarning.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = if (isConnected) "Connected · Manage above" else "Connecting · Manage above",
+                            text = "retry #$reconnectAttempt",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = activeColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            fontWeight = FontWeight.Bold,
+                            color = statusWarning,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+
+                // Every card carries an action handle: Connect when idle, Disconnect / Cancel while
+                // this server is the active connection.
+                val isActiveConnected = isActiveServer && isConnected
+                val isActiveConnecting = isActiveServer && isConnectionInProgress
+                if (isActiveConnected || isActiveConnecting) {
+                    Button(
+                        onClick = onDisconnectClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isActiveConnected) statusSuccess else statusWarning,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(if (isActiveConnected) "Disconnect" else "Cancel")
                     }
                 } else {
                     Button(

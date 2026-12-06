@@ -151,9 +151,10 @@ public static class OvpnConfigDecoder
             {
                 output.Add("#auth-nocache");
             }
-            else if (targetProtocol == VpnProtocol.TCP &&
+            else if ((targetProtocol == VpnProtocol.TCP || targetProtocol == VpnProtocol.SSL_VPN) &&
                      trimmed.StartsWith("explicit-exit-notify", StringComparison.OrdinalIgnoreCase))
             {
+                // SoftEther SSL-VPN (like OpenVPN over TLS) does not use explicit-exit-notify
                 output.Add($"# {trimmed}");
             }
             else
