@@ -27,8 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.vpngate.android.model.PublicIpInfo
-import com.vpngate.android.ui.theme.Emerald400
-import com.vpngate.android.ui.theme.Rose400
+import com.vpngate.android.ui.theme.SemanticColors
 import com.vpngate.android.vpn.VpnStatus
 
 @Composable
@@ -61,7 +60,7 @@ fun PublicIpCard(
                     Icon(
                         imageVector = Icons.Rounded.Public,
                         contentDescription = null,
-                        tint = if (isConnected) Emerald400 else MaterialTheme.colorScheme.primary
+                        tint = if (isConnected) SemanticColors.success else MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = if (isConnected) "Active Public IP & Location" else "Public IP & Location",
@@ -102,7 +101,7 @@ fun PublicIpCard(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = if (isConnected) Emerald400 else MaterialTheme.colorScheme.onSurface
+                                color = if (isConnected) SemanticColors.success else MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -138,7 +137,7 @@ fun PublicIpCard(
                         Text(
                             text = info.errorMessage,
                             style = MaterialTheme.typography.labelMedium,
-                            color = Rose400
+                            color = SemanticColors.danger
                         )
                     }
                 }
@@ -155,7 +154,7 @@ fun PublicIpCard(
                     Text(
                         text = info?.errorMessage ?: "Public IP lookup failed",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Rose400
+                        color = SemanticColors.danger
                     )
                 }
 

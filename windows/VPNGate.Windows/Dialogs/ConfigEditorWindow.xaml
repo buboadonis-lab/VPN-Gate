@@ -1,0 +1,78 @@
+<Window x:Class="VPNGate.Windows.Dialogs.ConfigEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VPN Configuration"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="500" Height="640" MinWidth="380" MinHeight="460"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        WindowStartupLocation="CenterOwner">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+            <TextBlock x:Name="HeaderTitle" Text="Add VPN Configuration" FontSize="20" FontWeight="Bold" Margin="0,0,0,12"/>
+
+            <TextBlock Text="Protocol" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <DockPanel Margin="0,2,0,10">
+                <Button DockPanel.Dock="Right" Content="Import .ovpn" Style="{DynamicResource OutlineButton}" Click="ImportOvpn_Click" Margin="8,0,0,0"/>
+                <ComboBox x:Name="ProtocolBox" Padding="8,6" SelectionChanged="ProtocolBox_SelectionChanged"/>
+            </DockPanel>
+
+            <TextBlock Text="Hostname / Display Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="HostBox" Margin="0,2,0,8"/>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Server IP" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                    <TextBox x:Name="IpBox" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Port" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                    <TextBox x:Name="PortBox" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Country / Region Label" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="CountryBox" Margin="0,2,0,8"/>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Username" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                    <TextBox x:Name="UsernameBox" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Password" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                    <TextBox x:Name="PasswordBox" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="IPsec PSK (for L2TP/IKEv2)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="PskBox" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Custom DNS Override (optional, comma-separated)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="DnsBox" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Custom SNI Override (optional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="SniBox" Margin="0,2,0,8"/>
+
+            <TextBlock Text="Raw .ovpn Config (editable)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+            <TextBox x:Name="RawOvpnBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="110" FontFamily="Consolas" FontSize="11" Margin="0,2,0,8"/>
+
+            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource RoseBrush}" FontSize="12" Margin="0,0,0,8"/>
+
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Save Config" Style="{DynamicResource PrimaryButton}" Click="Save_Click" Margin="8,0,0,0"/>
+                <Button DockPanel.Dock="Right" Content="Cancel" Style="{DynamicResource OutlineButton}" Click="Cancel_Click"/>
+            </DockPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

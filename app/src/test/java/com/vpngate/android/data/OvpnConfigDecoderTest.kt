@@ -65,4 +65,31 @@ class OvpnConfigDecoderTest {
         assertTrue(prepared.contains("#auth-nocache"))
         assertTrue(prepared.contains("#auth-user-pass"))
     }
+
+    @Test
+    fun `comments out explicit-exit-notify when switching udp config to tcp`() {
+        val raw = """
+            client
+            dev tun
+            proto udp
+            remote 198.51.100.2 1195
+            explicit-exit-notify 1
+            <ca>
+            CERT
+            </ca>
+        """.trimIndent()
+        val info = OvpnConfigDecoder.parseOvpnText(raw, fallbackHost = "198.51.100.2")!!
+
+        val prepared = OvpnConfigDecoder.prepareConfigForConnection(
+            ovpnConfig = info,
+            serverIp = "198.51.100.2",
+            preferDirectIp = true,
+            targetProtocol = VpnProtocol.TCP,
+            targetPort = 443
+        )
+
+        assertTrue(prepared.contains("proto tcp-client"))
+        assertTrue(prepared.contains("remote 198.51.100.2 443"))
+        assertTrue(prepared.contains("# explicit-exit-notify 1"))
+    }
 }

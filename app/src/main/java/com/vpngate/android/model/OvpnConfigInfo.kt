@@ -1,5 +1,7 @@
 package com.vpngate.android.model
 
+import android.os.Build
+
 enum class VpnProtocol(val label: String, val shortLabel: String) {
     TCP("OpenVPN TCP", "OVPN-TCP"),
     UDP("OpenVPN UDP", "OVPN-UDP"),
@@ -12,8 +14,15 @@ enum class VpnProtocol(val label: String, val shortLabel: String) {
     val isOpenVpn: Boolean
         get() = this == TCP || this == UDP || this == UNKNOWN
 
+    // Only MS-SSTP uses the native SSTP engine. SSL-VPN (SoftEther) is an OpenVPN-over-TLS tunnel
+    // and connects through the OpenVPN client, not the SSTP engine.
     val isSstpEngine: Boolean
-        get() = this == MS_SSTP || this == SSL_VPN
+        get() = this == MS_SSTP
+
+    fun isSupportedOnAndroidDevice(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = when (this) {
+        L2TP_IPSEC -> sdkInt < Build.VERSION_CODES.S
+        else -> true
+    }
 }
 
 data class ProtocolEndpoint(

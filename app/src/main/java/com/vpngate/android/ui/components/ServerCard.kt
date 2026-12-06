@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -34,9 +34,7 @@ import com.vpngate.android.model.BaselineConnectionMetrics
 import com.vpngate.android.model.BenchmarkStatus
 import com.vpngate.android.model.BenchmarkedVpnServer
 import com.vpngate.android.model.VpnProtocol
-import com.vpngate.android.ui.theme.Amber400
-import com.vpngate.android.ui.theme.Emerald400
-import com.vpngate.android.ui.theme.Rose400
+import com.vpngate.android.ui.theme.SemanticColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,19 +44,25 @@ fun ServerCard(
     baseline: BaselineConnectionMetrics?,
     isActiveServer: Boolean,
     isConnected: Boolean,
+    isConnectionInProgress: Boolean,
+    reconnectAttempt: Int = 0,
     onProtocolSelect: (VpnProtocol) -> Unit,
     onEditClick: () -> Unit,
     onConnectClick: () -> Unit,
+    onDisconnectClick: () -> Unit,
     onDetailsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val server = item.server
     val bench = item.benchmark
+    val statusSuccess = SemanticColors.success
+    val statusWarning = SemanticColors.warning
+    val statusDanger = SemanticColors.danger
 
     val badgeColor = when (bench.status) {
-        BenchmarkStatus.PASS -> if (bench.benchmarkScore >= 75.0) Emerald400 else MaterialTheme.colorScheme.primary
-        BenchmarkStatus.SLOW -> Amber400
-        BenchmarkStatus.UNREACHABLE -> Rose400
+        BenchmarkStatus.PASS -> if (bench.benchmarkScore >= 75.0) statusSuccess else MaterialTheme.colorScheme.primary
+        BenchmarkStatus.SLOW -> statusWarning
+        BenchmarkStatus.UNREACHABLE -> statusDanger
         BenchmarkStatus.UNTESTED, BenchmarkStatus.TESTING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -67,9 +71,13 @@ fun ServerCard(
             .fillMaxWidth()
             .clickable(onClick = onDetailsClick),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActiveServer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         colors = CardDefaults.cardColors(
             containerColor = if (isActiveServer) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
             } else {
                 MaterialTheme.colorScheme.surface
             }
@@ -125,13 +133,13 @@ fun ServerCard(
                     if (server.isManual || server.isEdited) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Amber400.copy(alpha = 0.16f)
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
                         ) {
                             Text(
                                 text = if (server.isManual) "Manual" else "Edited",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Amber400,
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
@@ -172,35 +180,37 @@ fun ServerCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Multi-protocol endpoints supported by this server (tappable to select active protocol)
+            // Multi-protocol endpoints supported on this Android version (tappable to select active protocol)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                server.effectiveProtocols.forEach { ep ->
-                    val selected = ep.protocol == server.selectedProtocol
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier.clickable { onProtocolSelect(ep.protocol) }
-                    ) {
-                        Text(
-                            text = "${ep.protocol.shortLabel} :${ep.port}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                server.effectiveProtocols
+                    .filter { it.protocol.isSupportedOnAndroidDevice() }
+                    .forEach { ep ->
+                        val selected = ep.protocol == server.selectedProtocol
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
                             color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimary
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme.surfaceVariant
                             },
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                            modifier = Modifier.clickable { onProtocolSelect(ep.protocol) }
+                        ) {
+                            Text(
+                                text = "${ep.protocol.shortLabel} :${ep.port}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
-                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -243,7 +253,7 @@ fun ServerCard(
                             Text(
                                 text = "Probe timeout on ${bench.probeEndpoint} (vs your ${baseline?.latencyMs ?: "--"} ms baseline)",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Rose400,
+                                color = statusDanger,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -267,22 +277,46 @@ fun ServerCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onConnectClick,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = if (isActiveServer && isConnected) {
-                        ButtonDefaults.buttonColors(containerColor = Emerald400)
-                    } else {
-                        ButtonDefaults.buttonColors()
+
+                // Retry count is remembered and shown while an auto-reconnect is in flight
+                if (reconnectAttempt > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = statusWarning.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "retry #$reconnectAttempt",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = statusWarning,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
                     }
-                ) {
-                    Text(
-                        when {
-                            isActiveServer && isConnected -> "Connected"
-                            isActiveServer -> "Reconnect (${server.selectedProtocol.shortLabel})"
-                            else -> "Connect ${server.selectedProtocol.shortLabel}"
-                        }
-                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+
+                // Every card carries an action handle: Connect when idle, Disconnect / Cancel while
+                // this server is the active connection.
+                val isActiveConnected = isActiveServer && isConnected
+                val isActiveConnecting = isActiveServer && isConnectionInProgress
+                if (isActiveConnected || isActiveConnecting) {
+                    Button(
+                        onClick = onDisconnectClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isActiveConnected) statusSuccess else statusWarning,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(if (isActiveConnected) "Disconnect" else "Cancel")
+                    }
+                } else {
+                    Button(
+                        onClick = onConnectClick,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Connect ${server.selectedProtocol.shortLabel}")
+                    }
                 }
             }
         }

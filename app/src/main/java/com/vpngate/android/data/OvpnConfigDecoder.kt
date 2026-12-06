@@ -94,11 +94,18 @@ object OvpnConfigDecoder {
     ): String {
         val lines = ovpnConfig.rawConfig.replace("\r\n", "\n").replace("\r", "\n").split("\n").toMutableList()
         var hasUncommentedAuthUserPass = false
+        var hasDataCiphers = false
+        var hasDataCiphersFallback = false
         val validDns = customDnsServers.map { it.trim() }.filter { it.isNotEmpty() }
 
         for (i in lines.indices) {
             val trimmed = lines[i].trim()
             val lower = trimmed.lowercase()
+            if (lower.startsWith("data-ciphers-fallback ")) {
+                hasDataCiphersFallback = true
+            } else if (lower.startsWith("data-ciphers ")) {
+                hasDataCiphers = true
+            }
             if (trimmed == "#auth-user-pass" && authMode == OvpnAuthMode.FORCE_AUTH_USER_PASS) {
                 lines[i] = "auth-user-pass"
                 hasUncommentedAuthUserPass = true
@@ -118,6 +125,10 @@ object OvpnConfigDecoder {
                     VpnProtocol.UDP -> "proto udp"
                     else -> lines[i]
                 }
+            } else if ((targetProtocol == VpnProtocol.TCP || targetProtocol == VpnProtocol.SSL_VPN) &&
+                lower.startsWith("explicit-exit-notify")
+            ) {
+                lines[i] = "# $trimmed"
             } else if (lower.startsWith("remote ")) {
                 val parts = trimmed.split(Regex("\\s+"))
                 val hostPart = if (preferDirectIp && serverIp.isNotBlank()) serverIp else parts.getOrNull(1) ?: serverIp
@@ -131,6 +142,12 @@ object OvpnConfigDecoder {
         }
 
         val insertionLines = mutableListOf<String>()
+        if (!hasDataCiphers) {
+            insertionLines.add("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC")
+        }
+        if (!hasDataCiphersFallback) {
+            insertionLines.add("data-ciphers-fallback AES-128-CBC")
+        }
         if (authMode == OvpnAuthMode.FORCE_AUTH_USER_PASS && !hasUncommentedAuthUserPass) {
             insertionLines.add("auth-user-pass")
         }

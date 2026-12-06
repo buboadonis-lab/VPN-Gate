@@ -4,6 +4,7 @@
  */
 package com.vpngate.android.sstp.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,23 +21,28 @@ import com.vpngate.android.sstp.SstpProfileConfig
 import com.vpngate.android.sstp.SstpRuntimeBus
 import com.vpngate.android.sstp.control.Controller
 import com.vpngate.android.vpn.VpnControlReceiver
+import com.vpngate.android.vpn.VpnNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 internal const val ACTION_SSTP_CONNECT = "com.vpngate.android.sstp.CONNECT"
 internal const val ACTION_SSTP_DISCONNECT = "com.vpngate.android.sstp.DISCONNECT"
-private const val SSTP_CHANNEL_ID = "vpngate_sstp_tunnel"
-private const val SSTP_NOTIFICATION_ID = 4102
+internal const val EXTRA_START_FOREGROUND_EARLY = "extra_start_fg_early"
 
 class SstpVpnService : VpnService() {
 
     internal lateinit var scope: CoroutineScope
     private var controller: Controller? = null
+    private var busObserverJob: Job? = null
+    private var isForegroundActive = false
 
     override fun onCreate() {
         super.onCreate()
+        SstpRuntimeBus.isServiceRunning.set(true)
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     }
 
@@ -45,6 +51,7 @@ class SstpVpnService : VpnService() {
             ACTION_SSTP_CONNECT -> {
                 controller?.kill(cleanup = null, onDone = null)
                 controller = null
+                busObserverJob?.cancel()
 
                 val config = SstpRuntimeBus.pendingConfig
                 if (config == null) {
@@ -53,12 +60,47 @@ class SstpVpnService : VpnService() {
                         "Missing SSTP configuration",
                         "No SSTP profile was supplied."
                     )
-                    stopSelf()
+                    close()
                     return START_NOT_STICKY
                 }
 
-                beForegrounded(config)
+                if (prepare(this) != null) {
+                    SstpRuntimeBus.updateState(
+                        SstpEngineState.ERROR,
+                        "VPN permission required",
+                        "Grant VPN permission first before starting MS-SSTP."
+                    )
+                    close()
+                    return START_NOT_STICKY
+                }
+
+                // Only startForeground early if Android required startForegroundService (background start)
+                if (intent.getBooleanExtra(EXTRA_START_FOREGROUND_EARLY, false)) {
+                    runCatching { promoteToForeground(buildMinimalNotification(config)) }
+                }
+
                 SstpRuntimeBus.resetForConnect("Connecting ${config.protocolLabel} to ${config.hostname}:${config.port}...")
+
+                busObserverJob = scope.launch {
+                    SstpRuntimeBus.snapshot.collect { snap ->
+                        when (snap.state) {
+                            SstpEngineState.CONNECTED -> {
+                                if (!isForegroundActive) {
+                                    runCatching { promoteToForeground(buildMinimalNotification(config)) }
+                                }
+                            }
+                            SstpEngineState.DISCONNECTED,
+                            SstpEngineState.ERROR -> {
+                                if (isForegroundActive) {
+                                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                                    isForegroundActive = false
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+
                 controller = Controller(SharedBridge(this, config)).also {
                     it.launchJobMain()
                 }
@@ -74,14 +116,16 @@ class SstpVpnService : VpnService() {
         }
     }
 
-    private fun beForegrounded(config: SstpProfileConfig) {
+    private fun buildMinimalNotification(config: SstpProfileConfig): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                SSTP_CHANNEL_ID,
-                "MS-SSTP / SSL-VPN Tunnel",
+                VpnNotificationManager.CHANNEL_ID,
+                "Active VPN Connection",
                 NotificationManager.IMPORTANCE_LOW
-            )
+            ).apply {
+                setShowBadge(false)
+            }
             manager.createNotificationChannel(channel)
         }
 
@@ -95,32 +139,46 @@ class SstpVpnService : VpnService() {
         val disconnectIntent = PendingIntent.getBroadcast(
             this,
             102,
-            Intent(this, VpnControlReceiver::class.java).setAction(VpnControlReceiver.ACTION_DISCONNECT),
+            Intent(this, VpnControlReceiver::class.java)
+                .setAction(VpnControlReceiver.ACTION_DISCONNECT)
+                .setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, SSTP_CHANNEL_ID)
+        return NotificationCompat.Builder(this, VpnNotificationManager.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vpn_shield)
-            .setContentTitle("VPN Gate · ${config.protocolLabel}")
-            .setContentText("Tunnel active: ${config.serverDisplayName}")
+            .setContentTitle("VPN Connected - ${config.serverDisplayName}")
+            .setContentText("IP: ${config.hostname}")
             .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .addAction(0, "Disconnect", disconnectIntent)
             .build()
+    }
 
+    private fun promoteToForeground(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
-                SSTP_NOTIFICATION_ID,
+                VpnNotificationManager.NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
             )
         } else {
-            startForeground(SSTP_NOTIFICATION_ID, notification)
+            startForeground(VpnNotificationManager.NOTIFICATION_ID, notification)
         }
+        isForegroundActive = true
     }
 
     internal fun close() {
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        busObserverJob?.cancel()
+        if (isForegroundActive) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            isForegroundActive = false
+        }
+        runCatching {
+            getSystemService(NotificationManager::class.java).cancel(VpnNotificationManager.NOTIFICATION_ID)
+        }
         stopSelf()
     }
 
@@ -136,6 +194,8 @@ class SstpVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        SstpRuntimeBus.isServiceRunning.set(false)
+        busObserverJob?.cancel()
         controller?.kill(cleanup = null, onDone = null)
         controller = null
         scope.cancel()

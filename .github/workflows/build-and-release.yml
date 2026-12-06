@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release Android & Windows
 
 on:
   push:
@@ -17,7 +17,7 @@ on:
         required: false
         default: "v1.0.0"
       publish_release:
-        description: "Publish APK to GitHub Releases"
+        description: "Publish APK & Windows portable build to GitHub Releases"
         type: boolean
         required: false
         default: true
@@ -26,7 +26,30 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+    steps:
+      - name: Determine release version & tag
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
+          fi
+          VERSION_NAME="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+  build-android:
+    needs: meta
     runs-on: ubuntu-latest
 
     steps:
@@ -61,22 +84,7 @@ jobs:
         with:
           gradle-version: "9.6.0"
 
-      - name: Determine release version & tag
-        id: meta
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            TAG="${{ inputs.release_tag }}"
-          else
-            TAG="v1.0.${{ github.run_number }}"
-          fi
-          VERSION_NAME="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-
-      - name: Run unit tests
+      - name: Run Android unit tests
         run: |
           set -o pipefail
           gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee gradle-test.log || {
@@ -88,18 +96,29 @@ jobs:
 
       - name: Prepare release signing keystore and minification config
         id: signing
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.SIGNING_KEYSTORE_BASE64 || secrets.SIGNING_KEYSTORE || secrets.KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD }}
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore"
-          if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
-            echo "Found Base64-encoded keystore secret; signing with secret keystore and enabling R8 minification & obfuscation."
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_FILE}"
+          if [[ -n "${KS_B64}" ]]; then
+            echo "Detected GitHub Secret keystore; decoding and validating..."
+            echo "${KS_B64}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_FILE}"
+            if [[ -z "${KS_PASS}" || -z "${KS_ALIAS}" ]]; then
+              echo "::error title=KeystoreSecretError::Keystore base64 secret is present, but password or alias secret is empty."
+              exit 1
+            fi
+            keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${KS_PASS}" -alias "${KS_ALIAS}" > /dev/null
             echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
-            echo "keystore_password=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
-            echo "key_alias=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_OUTPUT"
-            echo "key_password=${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "keystore_password=${KS_PASS}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${KS_ALIAS}" >> "$GITHUB_OUTPUT"
+            echo "key_password=${KS_KEY_PASS}" >> "$GITHUB_OUTPUT"
             echo "enable_minify=true" >> "$GITHUB_OUTPUT"
+            echo "signing_source=GitHub Repository Secret Keystore (alias: ${KS_ALIAS})" >> "$GITHUB_OUTPUT"
           else
-            echo "No Base64 keystore secret configured; generating CI signing keystore and building optimized release APK."
+            echo "No repository keystore secret matched; generating CI release keystore."
             keytool -genkeypair -v \
               -keystore "${KEYSTORE_FILE}" \
               -storetype PKCS12 \
@@ -113,6 +132,7 @@ jobs:
             echo "key_alias=vpngate" >> "$GITHUB_OUTPUT"
             echo "key_password=vpngate-ci-pass" >> "$GITHUB_OUTPUT"
             echo "enable_minify=true" >> "$GITHUB_OUTPUT"
+            echo "signing_source=CI Generated Ephemeral Keystore (no keystore secret detected)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build signed Release and Debug APKs
@@ -125,8 +145,8 @@ jobs:
         run: |
           set -o pipefail
           gradle assembleRelease assembleDebug \
-            -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
-            -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
+            -PVERSION_NAME="${{ needs.meta.outputs.version_name }}" \
+            -PVERSION_CODE="${{ needs.meta.outputs.version_code }}" \
             -PENABLE_MINIFY="${{ steps.signing.outputs.enable_minify }}" \
             --no-daemon --console=plain 2>&1 | tee gradle-build.log || {
               COMP_ERRS=$(grep -E "^e: |FAILURE:|> |ERROR:|R8" gradle-build.log | head -n 30 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
@@ -135,33 +155,163 @@ jobs:
               exit 1
             }
 
-      - name: Stage release APK artifacts
+      - name: Stage and cryptographically verify Release APK signature
         run: |
-          mkdir -p dist
+          mkdir -p dist-android
           RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          cp "${RELEASE_APK}" "dist/VPNGate-${{ steps.meta.outputs.tag }}-release.apk"
-          cp "${DEBUG_APK}" "dist/VPNGate-${{ steps.meta.outputs.tag }}-debug.apk"
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh dist/
+          OUT_RELEASE="dist-android/VPNGate-${{ needs.meta.outputs.tag }}-release.apk"
+          OUT_DEBUG="dist-android/VPNGate-${{ needs.meta.outputs.tag }}-debug.apk"
+          cp "${RELEASE_APK}" "${OUT_RELEASE}"
+          cp "${DEBUG_APK}" "${OUT_DEBUG}"
 
-      - name: Upload APK build artifacts
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          {
+            echo "Signing Source: ${{ steps.signing.outputs.signing_source }}"
+            echo "APK File: $(basename "${OUT_RELEASE}")"
+            "${APKSIGNER}" verify --verbose --print-certs "${OUT_RELEASE}"
+          } | tee dist-android/SIGNING-INFO.txt
+
+          cat dist-android/SIGNING-INFO.txt >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist-android/
+
+      - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: vpngate-apks-${{ steps.meta.outputs.tag }}
-          path: dist/*
+          name: vpngate-android-${{ needs.meta.outputs.tag }}
+          path: dist-android/*
 
-      - name: Publish APK to GitHub Releases
-        if: >-
-          startsWith(github.ref, 'refs/tags/v') ||
-          (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/arena/'))) ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+  build-windows:
+    needs: meta
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run Windows unit tests
+        run: dotnet test windows/VPNGate.sln --configuration Release --verbosity normal
+
+      - name: Bundle portable OpenVPN binaries + Wintun driver (best-effort)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path portable-pkg/openvpn | Out-Null
+          try {
+            choco install openvpn -y --no-progress | Out-Null
+            $ovpnRoot = "C:\Program Files\OpenVPN"
+            $ovpnBin = "$ovpnRoot\bin"
+            if (Test-Path "$ovpnBin\openvpn.exe") {
+              Copy-Item "$ovpnBin\openvpn.exe" "portable-pkg/openvpn/"
+              Copy-Item "$ovpnBin\*.dll" "portable-pkg/openvpn/" -ErrorAction SilentlyContinue
+              # Ensure wintun.dll is present for zero-install portable TUN adapter
+              if (-not (Test-Path "portable-pkg/openvpn/wintun.dll")) {
+                $wt = Get-ChildItem -Path $ovpnRoot -Recurse -Filter "wintun.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($wt) {
+                  Copy-Item $wt.FullName "portable-pkg/openvpn/wintun.dll"
+                } else {
+                  Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "wintun.zip" -UseBasicParsing
+                  Expand-Archive -Path "wintun.zip" -DestinationPath "wintun-ext" -Force
+                  $wtDl = Get-ChildItem -Path "wintun-ext" -Recurse -Filter "wintun.dll" | Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1
+                  if ($wtDl) { Copy-Item $wtDl.FullName "portable-pkg/openvpn/wintun.dll" }
+                  Remove-Item "wintun.zip", "wintun-ext" -Recurse -Force -ErrorAction SilentlyContinue
+                }
+              }
+              # Also embed OpenVPN + Wintun bundle inside the standalone single-file VPNGate.exe
+              Compress-Archive -Path "portable-pkg/openvpn/*" -DestinationPath "windows/VPNGate.Windows/Assets/openvpn-bundle.zip" -Force
+              Write-Host "Bundled portable OpenVPN binaries + Wintun:"
+              Get-ChildItem portable-pkg/openvpn
+            }
+          } catch {
+            Write-Warning "Could not bundle OpenVPN/Wintun: $_"
+          }
+
+      - name: Publish portable Windows single-file executable
+        run: |
+          dotnet publish windows/VPNGate.Windows/VPNGate.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version="${{ needs.meta.outputs.version_name }}" `
+            -o windows-publish
+
+      - name: Package portable Windows release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          New-Item -ItemType Directory -Force -Path portable-pkg | Out-Null
+          Copy-Item "windows-publish/VPNGate.exe" "portable-pkg/VPNGate.exe"
+          @"
+          VPN Gate Portable for Windows (${{ needs.meta.outputs.tag }})
+          ===========================================================
+          1. Extract this folder and run VPNGate.exe (no installer required).
+          2. Configuration & state are saved portably in vpngate-state.json next to VPNGate.exe.
+          3. MS-SSTP, L2TP/IPsec, and IKEv2 use Windows native VPN (no extra driver needed).
+          4. OpenVPN TCP/UDP binaries (openvpn.exe + DLLs) are bundled in .\openvpn\ (prompts UAC when creating TUN adapter).
+          "@ | Set-Content -Path "portable-pkg/README.txt" -Encoding UTF8
+          Compress-Archive -Path "portable-pkg/*" -DestinationPath "dist-windows/VPNGate-${{ needs.meta.outputs.tag }}-windows-portable.zip" -Force
+          Copy-Item "windows-publish/VPNGate.exe" "dist-windows/VPNGate-${{ needs.meta.outputs.tag }}-windows-x64.exe"
+          Get-ChildItem dist-windows
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpngate-windows-${{ needs.meta.outputs.tag }}
+          path: dist-windows/*
+
+  publish-release:
+    needs: [meta, build-android, build-windows]
+    runs-on: ubuntu-latest
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/arena/'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+
+    steps:
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: vpngate-android-${{ needs.meta.outputs.tag }}
+          path: dist
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: vpngate-windows-${{ needs.meta.outputs.tag }}
+          path: dist
+
+      - name: Generate SHA256 checksums and release body
+        id: relnotes
+        run: |
+          (cd dist && sha256sum *.apk *.zip *.exe > SHA256SUMS.txt)
+          ls -lh dist/
+          {
+            echo "## Release Artifacts (${{ needs.meta.outputs.tag }})"
+            echo ""
+            echo "### Android APK Signing Verification"
+            echo '```'
+            cat dist/SIGNING-INFO.txt
+            echo '```'
+          } > release_body.md
+
+      - name: Publish Android & Windows Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: "VPN Gate Android ${{ steps.meta.outputs.tag }}"
+          name: "VPN Gate ${{ needs.meta.outputs.tag }} (Android + Portable Windows)"
+          body_path: release_body.md
           generate_release_notes: true
           files: |
             dist/*.apk
+            dist/*.zip
+            dist/*.exe
             dist/SHA256SUMS.txt
+            dist/SIGNING-INFO.txt

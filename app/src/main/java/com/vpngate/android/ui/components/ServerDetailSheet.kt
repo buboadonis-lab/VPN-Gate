@@ -41,6 +41,7 @@ fun ServerDetailSheet(
     item: BenchmarkedVpnServer,
     baseline: BaselineConnectionMetrics?,
     credentials: VpnCredentials,
+    isActiveOrConnecting: Boolean = false,
     onDismiss: () -> Unit,
     onSelectProtocol: (VpnProtocol) -> Unit,
     onEditConfig: () -> Unit,
@@ -77,13 +78,15 @@ fun ServerDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                server.effectiveProtocols.forEach { ep ->
-                    FilterChip(
-                        selected = ep.protocol == server.selectedProtocol,
-                        onClick = { onSelectProtocol(ep.protocol) },
-                        label = { Text("${ep.protocol.label} (${ep.port})") }
-                    )
-                }
+                server.effectiveProtocols
+                    .filter { it.protocol.isSupportedOnAndroidDevice() }
+                    .forEach { ep ->
+                        FilterChip(
+                            selected = ep.protocol == server.selectedProtocol,
+                            onClick = { onSelectProtocol(ep.protocol) },
+                            label = { Text("${ep.protocol.label} (${ep.port})") }
+                        )
+                    }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -106,7 +109,14 @@ fun ServerDetailSheet(
                 DetailRow("MS-SSTP Host", "${server.sstpHostname}:${server.sstpPort ?: 443}")
             }
             if (server.l2tpSupported) {
-                DetailRow("L2TP/IPsec PSK", server.ipsecPsk ?: "vpn")
+                DetailRow(
+                    "L2TP/IPsec",
+                    if (VpnProtocol.L2TP_IPSEC.isSupportedOnAndroidDevice()) {
+                        "PSK: ${server.ipsecPsk ?: "vpn"}"
+                    } else {
+                        "Unavailable on Android 12+ (use OpenVPN or MS-SSTP)"
+                    }
+                )
             }
             DetailRow(
                 "Auth Credentials",
@@ -208,12 +218,14 @@ fun ServerDetailSheet(
                 ) {
                     Text("Test Server")
                 }
-                Button(
-                    onClick = onConnect,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Connect ${server.selectedProtocol.shortLabel}", fontWeight = FontWeight.SemiBold)
+                if (!isActiveOrConnecting) {
+                    Button(
+                        onClick = onConnect,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Connect ${server.selectedProtocol.shortLabel}", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

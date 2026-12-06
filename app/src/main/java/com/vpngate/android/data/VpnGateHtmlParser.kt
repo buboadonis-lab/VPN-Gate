@@ -57,7 +57,6 @@ data class HtmlParsedServerInfo(
 
 object VpnGateHtmlParser {
 
-    private val ROW_REGEX = Regex("<tr[^>]*>(.*?)</tr>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val TD_REGEX = Regex("<td[^>]*>(.*?)</td>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val TAG_REGEX = Regex("<[^>]+>")
     private val FLAG_REGEX = Regex("flags/([A-Za-z]{2})\\.png", RegexOption.IGNORE_CASE)
@@ -75,13 +74,55 @@ object VpnGateHtmlParser {
     private val SSTP_HOST_REGEX = Regex("SSTP\\s+Hostname\\s*:?\\s*(?:<[^>]*>|\\s)*([a-zA-Z0-9.\\-]+)(?::(\\d+))?", RegexOption.IGNORE_CASE)
     private val OVPN_DOWNLOAD_LINK_REGEX = Regex("href=['\"]?([^'\">\\s]*openvpn_download\\.aspx[^'\">\\s]*)", RegexOption.IGNORE_CASE)
 
+    /**
+     * Linear O(N) leaf-<tr> extractor that works accurately even when vpngate.net wraps
+     * the server table inside multiple nested layout <table>/<tr> elements.
+     */
+    internal fun extractLeafTableRows(html: String): List<String> {
+        val rows = mutableListOf<String>()
+        val lower = html.lowercase(Locale.US)
+        val stack = ArrayDeque<Int>()
+        var idx = 0
+        val n = lower.length
+
+        while (idx < n) {
+            val openTr = lower.indexOf("<tr", idx)
+            val closeTr = lower.indexOf("</tr>", idx)
+
+            if (openTr == -1 && closeTr == -1) break
+
+            if (openTr != -1 && (closeTr == -1 || openTr < closeTr)) {
+                val afterTag = openTr + 3
+                val isValidTag = afterTag < n && (lower[afterTag] == '>' || lower[afterTag].isWhitespace())
+                if (isValidTag) {
+                    val tagEnd = lower.indexOf('>', afterTag)
+                    if (tagEnd == -1) break
+                    stack.addLast(tagEnd + 1)
+                    idx = tagEnd + 1
+                } else {
+                    idx = afterTag
+                }
+            } else {
+                val start = stack.removeLastOrNull()
+                if (start != null && closeTr > start) {
+                    val content = html.substring(start, closeTr)
+                    // Only treat as a leaf row if it doesn't wrap an inner table
+                    if (!content.contains("<table", ignoreCase = true)) {
+                        rows.add(content)
+                    }
+                }
+                idx = closeTr + 5
+            }
+        }
+        return rows
+    }
+
     fun parseDirectoryHtml(html: String, baseUrl: String = "https://www.vpngate.net/en/"): List<HtmlParsedServerInfo> {
         if (html.isBlank()) return emptyList()
         val baseRoot = extractBaseRoot(baseUrl)
         val results = mutableListOf<HtmlParsedServerInfo>()
 
-        for (rowMatch in ROW_REGEX.findAll(html)) {
-            val rowHtml = rowMatch.groupValues[1]
+        for (rowHtml in extractLeafTableRows(html)) {
             if (!rowHtml.contains("do_openvpn.aspx", ignoreCase = true) &&
                 !rowHtml.contains("howto_softether.aspx", ignoreCase = true) &&
                 !rowHtml.contains("howto_sstp.aspx", ignoreCase = true)

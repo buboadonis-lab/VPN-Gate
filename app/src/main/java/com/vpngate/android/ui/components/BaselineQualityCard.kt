@@ -1,5 +1,6 @@
 package com.vpngate.android.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,9 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.vpngate.android.model.BaselineConnectionMetrics
 import com.vpngate.android.model.ConnectionQualityGrade
-import com.vpngate.android.ui.theme.Amber400
-import com.vpngate.android.ui.theme.Emerald400
-import com.vpngate.android.ui.theme.Rose400
+import com.vpngate.android.ui.theme.SemanticColors
 
 @Composable
 fun BaselineQualityCard(
@@ -40,6 +39,7 @@ fun BaselineQualityCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -76,10 +76,10 @@ fun BaselineQualityCard(
                     if (baseline != null) {
                         val badgeColor = when (baseline.qualityGrade) {
                             ConnectionQualityGrade.EXCELLENT,
-                            ConnectionQualityGrade.GOOD -> Emerald400
-                            ConnectionQualityGrade.FAIR -> Amber400
+                            ConnectionQualityGrade.GOOD -> SemanticColors.success
+                            ConnectionQualityGrade.FAIR -> SemanticColors.warning
                             ConnectionQualityGrade.POOR,
-                            ConnectionQualityGrade.OFFLINE -> Rose400
+                            ConnectionQualityGrade.OFFLINE -> SemanticColors.danger
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
